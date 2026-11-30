@@ -2,7 +2,7 @@
 // Each entry is [command, args]; a function gets the pane/tab/space focused before the popup opened.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { run, focused, props, closeOverlay, theme, hc, panes, spaces, setShared, exec, home } from "herdr";
+import { run, focused, props, closeOverlay, theme, hc, panes, spaces, setShared, exec, home, nextCommand } from "herdr";
 
 const KEYS = {
   c: ["tab.new"],
@@ -46,9 +46,29 @@ export default class Prefix extends View {
   init(_props, cx) {
     // Taken before the popup grabs the keyboard, so commands act on what was focused.
     this.was = focused() ?? {};
+    this.sent = false;
     this.handle = cx.focus_handle();
     this.handle.focus();
     cx.timer.after(300, () => this.handle.focus());
+    cx.spawn(async () => {
+      for (;;) {
+        if ((await nextCommand()) === "send") {
+          await this.sendPrefix();
+          return;
+        }
+      }
+    });
+  }
+
+  async sendPrefix() {
+    if (this.sent) return;
+    this.sent = true;
+    const target = this.was.shown ?? this.was.terminal;
+    try {
+      if (target) await hc(["keys", target, "ctrl+b"]);
+    } finally {
+      closeOverlay(props().overlay);
+    }
   }
 
   key(e, cx) {
@@ -56,13 +76,13 @@ export default class Prefix extends View {
     const k = e.key;
     if (["shift", "control", "alt", "meta", "cmd", "platform"].includes(k)) return;
     const f = this.was;
+    if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.platform && k.toLowerCase() === "b") {
+      cx.spawn(async () => { await this.sendPrefix(); });
+      return;
+    }
     // "!" stays open until the move is done: a closed popup may stop its own task.
     const breakOut = k === "!" && f.terminal && panes().filter((p) => p.tab === f.tab).length > 1;
     if (!breakOut) closeOverlay(props().overlay);
-    if (e.modifiers.control && k === "b") {
-      if (f.terminal) hc(["keys", f.terminal, "ctrl+b"]);
-      return;
-    }
     if (e.modifiers.control || e.modifiers.alt || e.modifiers.platform) return;
     if (breakOut) {
       cx.spawn(async (cx) => {

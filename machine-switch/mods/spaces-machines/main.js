@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, home, readTextFile, checking } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, home, readTextFile, checking, nextCommand } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -95,19 +95,81 @@ export default class Spaces extends View {
     // Every Herdr window on this computer has its own shared state, so the machines switched off
     // also live in one file that all windows follow.
     this.syncDir = `${home()}/.config/herdr-shared`;
+    this.synced = false;
+    this.lastVisibleSpace = null;
     if (!checking()) cx.spawn(async (cx) => {
       await this.pull(true);
+      this.synced = true;
+      this.evictIfHidden(shared("machines.hidden") ?? []);
+      cx.notify();
       for (;;) {
         try { await watchFolder(this.syncDir); } catch { await cx.sleep(15000); }
         await cx.sleep(200);
         await this.pull();
+        this.evictIfHidden(shared("machines.hidden") ?? []);
+      }
+    });
+    if (!checking()) cx.spawn(async (cx) => {
+      for (;;) {
+        const cmd = await nextCommand();
+        if (cmd === "space_new") this.newSpace();
+        else if (cmd === "space_next") this.stepSpace(1);
+        else if (cmd === "space_prev") this.stepSpace(-1);
+        else if (/^space_select_[1-9]$/.test(cmd)) this.selectVisible(Number(cmd.slice(-1)));
+        cx.notify();
       }
     });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
 
+  visibleSpaces(off = shared("machines.hidden") ?? []) {
+    const sp = spaces().filter((s) => !s.machine || !off.includes(s.machine));
+    const order = shared("machines.order") ?? [];
+    const remote = [...new Set(sp.map((s) => s.machine).filter(Boolean))].sort();
+    const all = [null, ...remote];
+    const machineOrder = [...order.filter((m) => all.includes(m)), ...all.filter((m) => !order.includes(m))];
+    return machineOrder.flatMap((m) => sp.filter((s) => (s.machine ?? null) === m));
+  }
+
+  evictIfHidden(off = shared("machines.hidden") ?? []) {
+    const active = spaces().find((s) => s.active);
+    if (!active) return;
+    if (!active.machine || !off.includes(active.machine)) {
+      this.lastVisibleSpace = active.id;
+      return;
+    }
+    if (!this.synced || !off.length) return;
+    const visible = this.visibleSpaces(off);
+    if (!visible.length) return;
+    const fallback = visible.find((s) => s.id === this.lastVisibleSpace)
+      ?? visible.find((s) => !s.machine)
+      ?? visible[0];
+    if (fallback && fallback.id !== active.id) run("space.select", { id: fallback.id });
+  }
+
+  newSpace() {
+    const off = shared("machines.hidden") ?? [];
+    const active = spaces().find((s) => s.active);
+    const machine = active?.machine && !off.includes(active.machine) ? active.machine : "";
+    run("space.new", { machine });
+  }
+
+  stepSpace(delta) {
+    const visible = this.visibleSpaces();
+    if (!visible.length) return;
+    const idx = visible.findIndex((s) => s.active);
+    const next = idx < 0 ? visible[0] : visible[(idx + delta + visible.length) % visible.length];
+    if (next && !next.active) run("space.select", { id: next.id });
+  }
+
+  selectVisible(index) {
+    const target = this.visibleSpaces()[index - 1];
+    if (target && !target.active) run("space.select", { id: target.id });
+  }
+
   checkNew(cx) {
+    this.evictIfHidden();
     const now = Date.now();
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
@@ -120,9 +182,12 @@ export default class Spaces extends View {
   // command or an agent's turn just ended (a checkout, a commit, edits), those on
   // a machine that is back, and repos in view whose fallback is due.
   due(now, sp, ps) {
+    // Skip switched-off machines so we don't poll git on them.
+    const off = shared("machines.hidden") ?? [];
+    const visibleSp = off.length ? sp.filter((s) => !s.machine || !off.includes(s.machine)) : sp;
     // Moved there: what it knew of that place may be old.
     const at = {};
-    for (const s of sp) at[s.id] = where(s, ps);
+    for (const s of visibleSp) at[s.id] = where(s, ps);
     const keys = new Set(Object.values(at).filter((k) => JSON.parse(k)[1]));
     for (const k of Object.keys(this.git)) if (!keys.has(k)) {
       delete this.git[k];
@@ -407,6 +472,7 @@ export default class Spaces extends View {
       const next = off.includes(m) ? off.filter(n => n !== m) : [...off, m];
       setShared("machines.hidden", next);
       this.push("machines.hidden", next);
+      if (next.includes(m)) this.evictIfHidden(next);
     };
     const rows = this.ordered().filter(r => !off.includes(r.w.machine));
     const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
@@ -645,7 +711,7 @@ export default class Spaces extends View {
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
         .when(!collapsed, el => el.child("Spaces"))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
+          .on_click(() => this.newSpace()).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })

@@ -58,10 +58,20 @@ const list = agents().filter(a => !off.includes(a.address.split("/").slice(0, -1
 
 With no `machines.hidden` value, nothing is hidden. The filter is safe in a mod that runs without Machine Switch.
 
+## Keys that skip hidden machines
+
+The mod listens for commands that ignore machines switched off:
+
+- `spaces-machines.space_new` — opens a new space on the focused visible machine (falling back to "This computer" if focus ever lands on a machine that is off).
+- `spaces-machines.space_next` and `spaces-machines.space_prev` — step through visible spaces only, in sidebar order.
+- `spaces-machines.space_select_1` through `spaces-machines.space_select_9` — jump to the Nth visible space.
+
+Bind them in `keys.json` in place of `space.new`, `space.next`, `space.prev`, and `space.select:1..9`. If a machine is switched off while one of its spaces is active (or closing a space lands on a machine that is off), focus moves back to a visible space automatically.
+
 ## Known limits
 
 - The status bar still counts the agents of every machine.
-- Keys that switch spaces, such as next space and previous space, still reach spaces on a machine that is off.
+- Herdr's shipped `picker` (`Cmd+P`) still lists spaces and `+ new space on <machine>` for machines that are off unless cloned and filtered on `machines.hidden`.
 - Herdr's own sound and toast for an agent that needs you still come from a machine that is off.
 - The green status dot on remote machine rows is gone. The switch sits in its place. A machine that is not connected still shows its state as text.
 - The mod is a copy of `spaces` from Herdr 0.1.16. It does not get Herdr's later changes to `spaces`.

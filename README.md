@@ -12,7 +12,7 @@ Put `tab-drag`, `tui-bridge`, `prefix-keys`, `machine-switch` or `agent-revive` 
 
 ## Tab Drag
 
-Drag a tab along the tab bar to put it in a new place. Drag a tab onto the pane area to split the shown tab with it. Drag a pane by its header up to the tab bar to give it its own tab. It comes with a layout, `main-dnd`, which is Herdr's `main` layout with the new tab bar and pane headers.
+Drag a tab along the tab bar to put it in a new place. Drag a tab onto the pane area to split the shown tab with it. Drag a pane by its header up to the tab bar to give it its own tab. Drag a tab or pane header onto another space in the Spaces sidebar to move it there on the same machine. It comes with a layout, `main-dnd`, which is Herdr's `main` layout with the new tab bar and pane headers.
 
 ![Tab Drag](tab-drag/preview.png)
 

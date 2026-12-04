@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, focused, nextCommand } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, focused, nextCommand, hc, checking } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -99,19 +99,35 @@ export default class Tabs extends View {
     const mine = panes().filter(p => p.tab === tab.id);
     const lead = mine.find(p => p.focused) ?? mine[0];
     const target = focused()?.pane;
-    // The shown tab dropped on itself does nothing: tab-drop then only ends the drag.
+    // The shown tab dropped on itself does nothing on the pane area, though it can still move to another space.
     const move = !tab.active && target && lead?.terminal;
     openOverlay({ mod: "tab-drop", kind: "popup", frame: "none", at: { x: 0, y: 0 }, width: 1, height: 1,
-      props: { bar: "tabs-dnd", terminal: move ? lead.terminal : null, target: move ? target : null } });
+      props: { bar: "tabs-dnd", terminal: move ? lead.terminal : null, target: move ? target : null, movers: mine.map(p => p.terminal).filter(Boolean), tabName: tab.named ? tab.name : null } });
   }
 
   // tab-drop's drop, one step per change: it parks the terminal; once parked, keep
-  // it beside the focused pane (right or down); once kept, swap it for left or up.
+  // it beside the focused pane (right or down); once kept, swap it for left or up;
+  // or on a space drop, relabel parked terminals so the target space adopts them as one tab.
   step() {
     const m = shared("tab-drop.move");
-    if (!m) return;
+    if (!m || checking()) return;
     const pane = panes().find(p => p.terminal === m.terminal);
     if (Date.now() > m.until) setShared("tab-drop.move", null);
+    else if (m.space) {
+      if (!m.labeled) {
+        // A drop on a space: once every pane is parked, new labels adopt the terminals there as one tab.
+        if (m.terminals.some(x => panes().some(p => p.terminal === x))) return;
+        const spaceId = m.space.split("/").pop();
+        for (const x of m.terminals) hc(["label", x, `herdr.space=${spaceId}`, `herdr.tab=${m.tab}`]).catch(() => {});
+        setShared("tab-drop.move", m.name ? { ...m, labeled: true } : null);
+      } else {
+        const prefix = m.space.includes("/") ? m.space.slice(0, m.space.lastIndexOf("/") + 1) : "";
+        const adopted = spaces().find(s => s.id === m.space)?.tabs.find(t => t.id === `${prefix}${m.tab}`);
+        if (!adopted) return;
+        run("tab.rename", { id: adopted.id, name: m.name });
+        setShared("tab-drop.move", null);
+      }
+    }
     else if (!m.kept && !pane) {
       run("terminal.keep", { terminal: m.terminal, place: m.place });
       setShared("tab-drop.move", { ...m, kept: true });

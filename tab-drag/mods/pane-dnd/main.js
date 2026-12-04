@@ -6,7 +6,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout, openOverlay } from "herdr";
+import { panes, spaces, props, run, theme, home, layout, openOverlay } from "herdr";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -36,13 +36,20 @@ function folder(cwd) {
 }
 
 export default class Pane extends View {
-  // Pressed on the header and dragged off it: tab-drop covers the window, and a release
-  // on the tab bar makes this pane its own tab. A pane alone in its tab stays.
+  // Pressed on the header and dragged off it: tab-drop covers the window.
+  // A multi-pane tab's header can drop on the tab bar (new tab) or on another space;
+  // a lone pane's header can drop on another space on the same machine.
   drag(p) {
     this.pressed = false;
-    if (!p.terminal || panes().filter(q => q.tab === p.tab).length < 2) return;
+    if (!p.terminal) return;
+    const multi = panes().filter(q => q.tab === p.tab).length >= 2;
+    const all = spaces();
+    const from = all.find(s => s.tabs.some(t => t.id === p.tab));
+    const hasOtherSpace = Boolean(from && all.some(s => (s.machine ?? null) === (from.machine ?? null) && s.id !== from.id));
+    if (!multi && !hasOtherSpace) return;
+    const tab = !multi ? from?.tabs.find(t => t.id === p.tab) : null;
     openOverlay({ mod: "tab-drop", kind: "popup", frame: "none", at: { x: 0, y: 0 }, width: 1, height: 1,
-      props: { bar: "tabs-dnd", terminal: p.terminal, out: true } });
+      props: { bar: "tabs-dnd", terminal: multi ? p.terminal : null, out: true, movers: [p.terminal], tabName: tab?.named ? tab.name : null } });
   }
 
   init() { this.hovered = false; }

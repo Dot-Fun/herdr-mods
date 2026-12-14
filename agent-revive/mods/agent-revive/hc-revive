@@ -14,7 +14,7 @@ uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
 # One local live kept terminal per line: address, root pid.
 terminals() {
-  hc ls --json | jq -r '.terminals[].address | select(contains("/") | not)' | while read -r t; do hc get $t --json; done |
+  hc ls --json | jq -r '.terminals[] | select(.state == "live" and (.address | contains("/") | not)) | .address' | while read -r t; do hc get $t --json; done |
     jq -r 'select(.state == "live" and .keep) | [.address, .pid] | @tsv'
 }
 
@@ -98,7 +98,7 @@ tick)
   mkdir $state/lock 2>/dev/null || exit 0
   trap 'rmdir $state/lock' EXIT
   now=$(boot)
-  [[ -f $snap && ! -f $pending && $(jq .boot $snap) == $now && $(( $(date +%s) - $(stat -f %m $snap) )) -lt 45 ]] && exit 0
+  [[ -f $snap && ! -f $pending && $(jq .boot $snap) == $now && $(( $(date +%s) - $(stat -f %m $snap) )) -lt 105 ]] && exit 0
   [[ -f $snap && ! -f $pending && $(jq .boot $snap) != $now ]] && jq '. + {tries: 0}' $snap > $pending
   if [[ -f $pending ]]; then
     tries=$(jq .tries $pending)

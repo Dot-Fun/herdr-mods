@@ -12,7 +12,7 @@ export default class AgentRevive extends View {
     this.pending = 0; // agents still to resume after a reboot
     if (checking()) return;
     this.tick("tick", cx);
-    cx.timer.every(60000, (cx) => this.tick("tick", cx));
+    cx.timer.every(120000, (cx) => this.tick("tick", cx));
   }
 
   tick(command, cx) {
@@ -20,9 +20,13 @@ export default class AgentRevive extends View {
       const state = `${home()}/.local/state/hc-revive`;
       const count = async (file) => JSON.parse(await readTextFile(`${state}/${file}`)).terminals.length;
       try { await exec("zsh", [`${appHome()}/mods/agent-revive/hc-revive`, command], { timeout: 120000 }); } catch {}
-      this.saved = await count("snapshot.json").catch(() => null);
-      this.pending = await count("pending.json").catch(() => 0);
-      cx.notify();
+      const saved = await count("snapshot.json").catch(() => null);
+      const pending = await count("pending.json").catch(() => 0);
+      if (saved !== this.saved || pending !== this.pending) {
+        this.saved = saved;
+        this.pending = pending;
+        cx.notify();
+      }
     });
   }
 

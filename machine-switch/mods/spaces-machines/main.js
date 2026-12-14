@@ -84,6 +84,7 @@ export default class Spaces extends View {
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
+    this.machinesJson = "[]";
     try {
       this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
       if (!this.reconnecting || typeof this.reconnecting !== "object" || Array.isArray(this.reconnecting)) this.reconnecting = {};
@@ -91,7 +92,7 @@ export default class Spaces extends View {
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
+    cx.timer.every(30000, cx => { if (window()?.active) this.refreshMachines(cx); });
     // Every Herdr window on this computer has its own shared state, so the machines switched off
     // also live in one file that all windows follow.
     this.syncDir = `${home()}/.config/herdr-shared`;
@@ -120,7 +121,7 @@ export default class Spaces extends View {
       }
     });
     // Refresh only when the refs could have changed (see `due`).
-    cx.timer.every(250, (cx) => this.checkNew(cx));
+    cx.timer.every(1000, (cx) => this.checkNew(cx));
   }
 
   visibleSpaces(off = shared("machines.hidden") ?? []) {
@@ -132,8 +133,8 @@ export default class Spaces extends View {
     return machineOrder.flatMap((m) => sp.filter((s) => (s.machine ?? null) === m));
   }
 
-  evictIfHidden(off = shared("machines.hidden") ?? []) {
-    const active = spaces().find((s) => s.active);
+  evictIfHidden(off = shared("machines.hidden") ?? [], sp = spaces()) {
+    const active = sp.find((s) => s.active);
     if (!active) return;
     if (!active.machine || !off.includes(active.machine)) {
       this.lastVisibleSpace = active.id;
@@ -169,11 +170,13 @@ export default class Spaces extends View {
   }
 
   checkNew(cx) {
-    this.evictIfHidden();
+    if (!window()?.active && this.shown.size > 0 && !this.ordering) return;
     const now = Date.now();
     const sp = spaces();
+    const off = shared("machines.hidden") ?? [];
+    this.evictIfHidden(off, sp);
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
-    const due = this.due(now, sp, panes());
+    const due = this.due(now, sp, panes(), off);
     if (due.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now)) cx.notify();
   }
@@ -181,9 +184,8 @@ export default class Spaces extends View {
   // Places whose git could have changed: new ones (a new space, a cd), where a
   // command or an agent's turn just ended (a checkout, a commit, edits), those on
   // a machine that is back, and repos in view whose fallback is due.
-  due(now, sp, ps) {
+  due(now, sp, ps, off = shared("machines.hidden") ?? []) {
     // Skip switched-off machines so we don't poll git on them.
-    const off = shared("machines.hidden") ?? [];
     const visibleSp = off.length ? sp.filter((s) => !s.machine || !off.includes(s.machine)) : sp;
     // Moved there: what it knew of that place may be old.
     const at = {};
@@ -283,8 +285,18 @@ export default class Spaces extends View {
   refreshMachines(cx) {
     cx.spawn(async cx => {
       if (!checking()) await this.pull();
-      try { const r = await hc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary); } catch {}
-      cx.notify();
+      try {
+        const r = await hc(["machine", "ls", "--json"]);
+        if (r.code === 0) {
+          const next = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary);
+          const nextJson = JSON.stringify(next);
+          if (nextJson !== this.machinesJson) {
+            this.machines = next;
+            this.machinesJson = nextJson;
+            cx.notify();
+          }
+        }
+      } catch {}
     });
   }
 
@@ -401,6 +413,9 @@ export default class Spaces extends View {
       try {
         for (;;) {
           await current;
+          if (this.watching.get(repo) !== current) return;
+          // Coalesce bursts of .git/ writes before spawning git subprocesses.
+          await cx.sleep(1500);
           if (this.watching.get(repo) !== current) return;
           const mine = JSON.stringify([null, repo]);
           const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);

@@ -1,6 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, focused, nextCommand, hc, checking } from "herdr";
+import { Trail } from "./nav.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -32,7 +33,17 @@ export default class Tabs extends View {
     this.pressed = null;
     this.over = null;
     // tab-drop hands a drag back when the pointer returns over the bar.
-    cx.spawn(async (cx) => { for (;;) if (await nextCommand() === "resume") { this.pressed = this.dragged; cx.notify(); } });
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "resume") { this.pressed = this.dragged; cx.notify(); }
+        else if (command === "back") this.go(-1);
+        else if (command === "forward") this.go(1);
+      }
+    });
+    this.trail = new Trail();
+    this.floating = null; // the terminal with the keyboard outside the panes
+    this.floats = 0; // floating windows opened so far
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
@@ -137,12 +148,65 @@ export default class Tabs extends View {
     }
   }
 
-  render() {
+  // Can a step still be shown? Not a closed pane, nor one on a machine that machine-switch has off
+  // (its sidebar would send you back). Remote pane ids start with the machine's name.
+  canShow(pane, ps) {
+    if (!ps.some(p => p.pane === pane)) return false;
+    const cut = pane.lastIndexOf("/");
+    return cut < 0 || !(shared("machines.hidden") ?? []).includes(pane.slice(0, cut));
+  }
+
+  go(dir) {
+    const ps = panes(), now = Date.now();
+    this.trail.see(ps.find(p => p.focused)?.pane, now); // the bar may not have drawn since the last move
+    const pane = this.trail.go(dir, p => this.canShow(p, ps), now);
+    if (pane) run("pane.focus", { pane });
+  }
+
+  // A Cmd-click on a terminal address, or a click on a helper in the agents list, opens Herdr's peek:
+  // a dialog that covers the tab. It takes the keyboard, so a terminal has the focus and no pane does.
+  // Close the dialog. If the focus then moves, it was a peek: open the terminal as a floating window.
+  // If it stays, it is a floating window you clicked in, which overlay.close leaves alone.
+  // focused() also changes on every text selection, so render reads it only when no pane has the focus.
+  watchPeek(pane, cx) {
+    const outside = () => { const f = focused(); return f && !f.pane ? f.terminal : null; };
+    const terminal = pane ? null : outside();
+    if (terminal === this.floating) return;
+    this.floating = terminal;
+    if (!terminal || checking()) return;
+    cx.spawn(async (cx) => {
+      run("overlay.close");
+      for (let i = 0; i < 8; i++) {
+        await cx.sleep(20);
+        if (outside() !== terminal) return this.float(terminal);
+      }
+    });
+  }
+
+  // The key makes a second click bring the open window to the front, and Herdr remember its spot.
+  float(terminal) {
+    const { width: w, height: h } = globalThis.window.viewport_size(), zoom = settings().zoom;
+    const width = Math.round(w * 0.5 / zoom), height = Math.round(h * 0.6 / zoom);
+    // A new one opens a little lower and to the right of the last, so none hides another.
+    const shift = (this.floats++ % 5) * 30;
+    openOverlay({ kind: "window", key: `agent-window:${terminal}`, width, height, at: { x: Math.round(w * 0.25) + shift, y: Math.round(h * 0.15) + shift },
+      layout: { type: "column", children: [
+        { type: "block", size: { px: 38 }, content: { mod: "agent-window", props: { terminal } } },
+        { type: "block", content: { terminal } },
+      ] } });
+  }
+
+  render(cx) {
     this.step();
+    const ps = panes();
+    const here = ps.find(p => p.focused)?.pane ?? null;
+    this.watchPeek(here, cx);
+    this.trail.see(here, Date.now());
     const t = theme();
     const w = window();
     const winActive = Boolean(w?.active);
-    const space = spaces().find(p => p.active);
+    const all = spaces();
+    const space = all.find(p => p.active);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
@@ -152,13 +216,25 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const leadByTab = new Map();
-    for (const p of panes()) {
+    for (const p of ps) {
       const cur = leadByTab.get(p.tab);
       if (!cur || (!cur.program?.agent && p.program?.agent)) leadByTab.set(p.tab, p);
     }
     const stop = (_e, cx) => { this.down = true; cx.stop_propagation(); };
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
+    // Back and forward name the place they go to.
+    const arrow = (id, dir, icon) => {
+      const step = this.trail.find(dir, p => this.canShow(p, ps));
+      const tab = step < 0 ? null : ps.find(p => p.pane === this.trail.steps[step]).tab;
+      const to = tab && all.find(s => s.tabs.some(c => c.id === tab));
+      const c = to?.tabs.find(c => c.id === tab);
+      return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(6).text_color(c ? t.muted : t.dim)
+        .opacity(c ? 1 : 0.35).transition("opacity", 140).on_mouse_down("left", stop)
+        .when(Boolean(c), el => el.tooltip(`${id === "back" ? "Back" : "Forward"} to ${to.name} / ${label(c, leadByTab.get(c.id))}`)
+          .hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected)).on_click(() => this.go(dir)))
+        .child(svg(`mods/workspace-chrome/chevron-${icon}.svg`).size(16));
+    };
     const item = (c, i) => {
       const lead = leadByTab.get(c.id);
       const program = lead?.program;
@@ -224,6 +300,7 @@ export default class Tabs extends View {
       })
       .on_hover((hovered, cx) => { if (!hovered && this.pressed !== null) this.drag(space, cx); if (!hovered) this.down = false; })
       .on_scroll_wheel(e => this.wheel(e))
+      .child(arrow("back", -1, "left")).child(arrow("forward", 1, "right"))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))

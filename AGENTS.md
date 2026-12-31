@@ -16,7 +16,7 @@ A change that nobody can see, such as a speed fix, needs only step 3 and step 5.
 
 ## Where docs go
 
-- `README.md`: the index. Each feature has a heading, one to three sentences, and one picture that links to the feature's page. Steps, options and limits go on the pages.
+- `README.md`: the index. Each feature has a heading, one to three sentences, and one picture that links to the feature's page: `[![what it shows](picture.png)](page.md)`. Steps, options and limits go on the pages.
 - `<entry>/README.md`: what the entry holds, what it runs, how to add it, and limits of the whole entry. If the entry has one feature, this is also that feature's page.
 - `<entry>/docs/<feature>.md`, with `<feature>.png` beside it, or `../preview.png` for the main feature: one page for each feature, once an entry has two or more. Order: what it does, the picture, what the picture shows, how to use it, known limits.
 - `<entry>/RECIPE.md`: how it looks, how it behaves, what it is built from, for an agent.

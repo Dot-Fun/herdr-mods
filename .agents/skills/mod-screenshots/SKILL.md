@@ -14,6 +14,8 @@ D=.agents/skills/mod-screenshots/scripts/demo_window.py   # run it without argum
 T=/private/tmp/herdr-demo/home                            # the demo's home folder
 ```
 
+Set `D` and `T` again in each shell call.
+
 ## 1. Plan the picture
 
 Write one sentence: "After this picture, the reader knows that ...". Choose the moment that proves it: the list open, the zone lit, the row selected, the window over the tab. A window at rest seldom explains a feature.
@@ -31,10 +33,11 @@ $D app do terminal.peek --terminal build-box/t1
 $D app status                        # "errors" must be empty
 ```
 
+- `$D app ls` lists the spaces, tabs, panes and terminals with their ids. `$D app commands` lists every command.
 - Give each agent text that fits the feature: a small shop with ordinary work, in plain words. Keep lines under 70 characters, so they do not wrap in a split.
 - An agent's state is `working`, `blocked`, `done` or `idle`. Use `none` for a plain program, such as a dev server.
 - A helper of an agent, without a pane: `$D helper t1 reviewer blocked $T/text/review`.
-- An entry without a layout starts on Herdr's `main`. If its mod needs a place in a layout, write one to `$T/.config/herdr-app/layouts/demo.json` and run `$D app do layout.switch --name demo`.
+- An entry without a layout starts on Herdr's `main`. If its mod needs a place in a layout, copy `navigator/layouts/main-dnd.json` to `$T/.config/herdr-app/layouts/demo.json`, put the mod in it, and run `$D app do layout.switch --name demo`.
 - **A state that needs the pointer or a key** (a drag, a hover, a selected row): set it in the demo's copy of the mod, in `$T/.config/herdr-app/mods/`. For example, give the view its hovered side in `init`. Set only the state. What draws it must be the code in the repo. The window loads a mod again when you save it.
 - **A mod that runs a program** (`herdr`, a cloud CLI): put an executable script of that name, which prints made-up answers, in `$T/bin`. It comes first in the demo's `PATH`.
 
@@ -54,4 +57,4 @@ Follow "Where docs go" in `AGENTS.md`. The alt text says what the picture shows.
 
 ## 5. Clean up
 
-`$D down`, also after a failure. It stops the demo and deletes `/private/tmp/herdr-demo`, so copy your pictures out first.
+`$D down` when you finish, also after a failure. If `up` said that the folder exists, the demo is not yours: wait, or ask the person. `down` stops the demo and deletes `/private/tmp/herdr-demo`, so copy your pictures out first.

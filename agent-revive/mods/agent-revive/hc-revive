@@ -2,8 +2,8 @@
 """Bring Herdr agents back after a restart, and get a machine ready for one.
 
   hc-revive drain           ask every agent on this machine to tidy up before maintenance
-  hc-revive ready "<note>"  an agent says it is safe to restart
-  hc-revive back            an agent says it is online again
+  hc-revive ready <terminal> "<note>"   an agent says it is safe to restart
+  hc-revive back <terminal>             an agent says it is online again
   hc-revive cancel          call the maintenance off and tell the agents
   hc-revive status          who is ready, who is back
   hc-revive tick            for the timer: revive after a restart, else save what changed
@@ -18,6 +18,8 @@ STATE = os.environ.get("HC_REVIVE_STATE") or HOME + "/.local/state/hc-revive"
 SNAP, RUN = STATE + "/snapshot.json", STATE + "/run.json"
 ME = os.path.abspath(__file__)
 BIN = HOME + "/.local/bin/hc-revive"
+# What an agent types. It names its terminal, because Codex can run commands outside of it.
+CALL = ("HC_REVIVE_STATE=%s " % shlex.quote(STATE) if os.environ.get("HC_REVIVE_STATE") else "") + shlex.quote(ME)
 HOST = os.uname().nodename.split(".")[0].lower()
 os.environ["PATH"] = ":".join([HOME + "/.local/bin", os.environ.get("PATH", ""), "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"])
 
@@ -277,14 +279,14 @@ def ask(snap):
     text = ("[hc-revive] %s goes down for maintenance soon. Please tidy up now and start nothing new. "
             "Finish or stop the step you are on, leave no half-written file and no half-done push or merge, and stop what you run in the background on %s. "
             "Do not commit work you would not normally commit. Then run this, with one line on where you are and what comes next:\n"
-            "%s ready \"<where you are, what comes next>\"\n"
-            "After that, wait. This session resumes by itself after the restart, and a message tells you to go on.") % (HOST, HOST, ME)
+            "%s ready TERMINAL \"<where you are, what comes next>\"\n"
+            "After that, wait. This session resumes by itself after the restart, and a message tells you to go on.") % (HOST, HOST, CALL)
     own = os.environ.get("HC_TERMINAL_ID")
 
     def tell(addr):
         if addr == own:
             return addr, "asked", None
-        code, _, err = sh("hc", "send", addr, text, timeout=90)
+        code, _, err = sh("hc", "send", addr, text.replace("TERMINAL", addr), timeout=90)
         return addr, {0: "asked", 9: "blocked"}.get(code, "failed"), err.strip()[-200:] if code else None
 
     with ThreadPoolExecutor(6) as pool:
@@ -326,12 +328,14 @@ def cancel():
     print("cancelled")
 
 
-def report(state, kind, note):
-    addr = os.environ.get("HC_TERMINAL_ID") or sys.exit("hc-revive: run this inside a Herdr terminal")
+def report(state, kind, words):
+    named = bool(words) and re.fullmatch(r"t[0-9a-z]+", words[0])
+    addr = words[0] if named else os.environ.get("HC_TERMINAL_ID") or sys.exit("hc-revive: name your terminal, for example: hc-revive %s t7" % state)
+    note = " ".join(words[1:] if named else words)[:300]
     with run_file() as run:
         if run.get("kind") != kind:
             sys.exit("hc-revive: nothing to report, %s is not %s" % (HOST, "preparing for maintenance" if kind == "drain" else "coming back from a restart"))
-        a = run["agents"].setdefault(addr, {"title": addr})
+        a = run["agents"].get(addr) or sys.exit("hc-revive: %s is not on the list. See: hc-revive status" % addr)
         a.update(state=state, note=note or None)
         done = sum(x["state"] in DONE for x in run["agents"].values())
         total = len(run["agents"])
@@ -359,18 +363,21 @@ def command(addr, a, planned):
     e = a["entry"]
     text = ("[hc-revive] %s restarted (%s). This is your own session, resumed in the same terminal, %s. "
             "Commands, servers, watchers and subagents that you ran there are gone. Files on disk are as you left them.\n"
-            "1. Run this first, so that your user can see you are online: %s back\n"
+            "1. Run this first, so that your user can see you are online: %s back %s\n"
             "2. If you were in the middle of work, check what was cut off (a half-written file, a commit, a push, a stopped job), repair it, and continue where you left off.\n"
             "3. Agents you had in Herdr terminals on %s are being resumed in the same way, under the same addresses. Look at `hc ls` before you start a replacement.\n"
             "4. If your work was finished, or you were waiting for a person, only do step 1 and wait.") % (
-        HOST, "planned maintenance" if planned else "not planned: a power cut, a crash or a reboot", addr, ME, HOST)
+        HOST, "planned maintenance" if planned else "not planned: a power cut, a crash or a reboot", addr, CALL, addr, HOST)
     if a.get("note"):
         text += "\nYour own note from before the restart: " + a["note"]
     launcher = shutil.which("rungood-" + e["agent"]) or e["agent"]
     if e["agent"] == "claude":
         argv = [launcher] + e["flags"] + ["--resume", e["session"], text]
     elif e["agent"] == "codex":
-        argv = [launcher] + e["flags"] + ["resume", e["session"], text]
+        flags = e["flags"]
+        if launcher != "codex":  # the launcher adds these itself, and Codex refuses a flag it gets twice
+            flags = [f for i, f in enumerate(flags) if f not in ("--dangerously-bypass-approvals-and-sandbox", "--sandbox") and flags[i - 1:i] != ["--sandbox"]]
+        argv = [launcher] + flags + ["-c", "check_for_update_on_startup=false", "resume", e["session"], text]
     else:
         argv = [launcher] + e["flags"] + ["--conversation", e["session"], "--prompt-interactive", text]
     lines = ["#!/bin/sh", "cd %s || exit 1" % shlex.quote(e["cwd"])]
@@ -387,15 +394,15 @@ def command(addr, a, planned):
 
 
 def trust(addr, cwd):
-    """Answer Claude's folder question. The agent worked in this folder before the restart, so it was trusted then.
-    "No, exit" is preselected: press enter only when the marker is seen on the yes line."""
+    """Answer the folder question. The agent worked in this folder before the restart, so it was trusted then.
+    Claude preselects "No, exit": press enter only when the marker is seen on the yes line."""
     for _ in range(4):
         screen = sh("hc", "read", "--lines", "0", addr)[1]
         flat = "".join(screen.split()) + "/"  # a long path wraps
         named = any("".join(p.split()) in flat for p in (cwd, os.path.realpath(cwd), cwd.replace(HOME, "~", 1)))
         if "trust this folder" not in screen.lower() or not named:
             return
-        picked = [l for l in screen.splitlines() if l.strip().startswith("❯")]
+        picked = [l for l in screen.splitlines() if re.match(r"\s*[❯›>] *\S", l)]
         if picked and "yes" in picked[-1].lower():
             sh("hc", "keys", addr, "enter")
             return
@@ -464,14 +471,15 @@ def revive():
 def tick(force=False):
     stamp = STATE + "/tick.stamp"
     with lock("tick", 0) as ok:
-        # On macOS every Herdr window runs this. One check for all of them is enough.
-        if not force and ok and os.path.exists(stamp) and 0 <= time.time() - os.path.getmtime(stamp) < 100:
-            return
         now = ok and epoch()
         if not now:
             return
         snap = load(SNAP)
-        if snap and snap.get("version") == 3 and lost(snap["epoch"], now):
+        gone = snap and snap.get("version") == 3 and lost(snap["epoch"], now)
+        # On macOS every Herdr window runs this. One check for all of them is enough.
+        if not force and not gone and os.path.exists(stamp) and 0 <= time.time() - os.path.getmtime(stamp) < 100:
+            return
+        if gone:
             begin(snap, now)
             store(SNAP, dict(version=3, epoch=now, full=0, mark=None, agents={}))
         if (load(RUN) or {}).get("kind") == "revive":
@@ -571,11 +579,11 @@ def install():
 def main():
     os.umask(0o077)
     os.makedirs(STATE, mode=0o700, exist_ok=True)
-    cmd, note = (sys.argv[1:2] or [""])[0], " ".join(sys.argv[2:])[:300]
+    cmd = (sys.argv[1:2] or [""])[0]
     if cmd == "ready":
-        report("ready", "drain", note)
+        report("ready", "drain", sys.argv[2:])
     elif cmd == "back":
-        report("back", "revive", note)
+        report("back", "revive", sys.argv[2:])
     elif cmd == "tick":
         tick()
     elif cmd == "save":

@@ -65,6 +65,13 @@ class Revive(unittest.TestCase):
             self.assertIn("--agent lane --resume " + SID, f.read())
         self.assertEqual(r.load(r.RUN)["agents"]["t1"]["state"], "starting")
 
+    def test_codex_gets_no_flag_twice(self):
+        which, r.shutil.which = r.shutil.which, lambda name: "/bin/" + name
+        self.addCleanup(setattr, r.shutil, "which", which)
+        e = entry(agent="codex", flags=["--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--sandbox", "danger-full-access", "--model", "x"])
+        with open(r.command("t1", {"entry": e}, False)) as f:
+            self.assertIn("/bin/rungood-codex --no-daemon --model x -c", f.read())
+
     def test_a_busy_terminal_is_never_typed_into(self):
         a = self.begin(t1=entry())["t1"]
         r.sh = hc = Fake({"state": "live", "pid": 5, "foreground": {"pid": 9, "argv": ["vim"]}})
@@ -93,12 +100,18 @@ class Revive(unittest.TestCase):
         r.store(r.RUN, {"kind": "drain", "at": 1, "agents": {t: {"title": t, "state": "asked"} for t in ("t1", "t2")}})
         for t in ("t1", "t2"):
             self.assertNotIn("done", r.load(r.RUN))
-            os.environ["HC_TERMINAL_ID"] = t
-            r.report("ready", "drain", "note of " + t)
+            r.report("ready", "drain", [t, "note of " + t])
         self.assertIn("done", r.load(r.RUN))
         agents = self.begin(t1=entry(), t2=entry())
         self.assertEqual(agents["t2"]["note"], "note of t2")
         self.assertTrue(r.load(r.RUN)["planned"])
+
+    def test_a_restart_right_after_a_check_is_not_skipped(self):
+        r.store(r.SNAP, {"version": 3, "epoch": OLD, "full": 0, "mark": None, "agents": {"t1": entry()}})
+        open(r.STATE + "/tick.stamp", "w").close()
+        r.sh, r.epoch, r.revive, r.save = Fake({}), lambda: NEW, lambda: None, lambda *_: {"epoch": NEW}
+        r.tick()
+        self.assertEqual(r.load(r.RUN)["agents"]["t1"]["state"], "lost")
 
     def test_a_second_restart_keeps_agents_that_were_not_back_yet(self):
         self.begin(t1=entry())

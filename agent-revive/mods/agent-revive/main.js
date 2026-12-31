@@ -11,8 +11,9 @@ import { exec, appHome, home, readTextFile, writeTextFile, theme, checking, mach
 const tool = (verb, machine, timeout) => exec("sh", ["-c", `exec env -u HC_TERMINAL_ID ~/.local/bin/hc-revive ${verb}`], { on: machine, timeout });
 const CHECK = 120000; // this Mac's save
 const WATCH = 5000; // while something is under way
+const SETTLE = 60; // seconds: an agent that reported still ends its turn; after this long it is at work again
 const DONE = ["ready", "back", "gone"];
-const WORD = { asked: "tidying up", ready: "ready", gone: "ended", lost: "waiting for its turn", starting: "starting", told: "awake, checking in", back: "back", blocked: "needs you", failed: "did not come back" };
+const WORD = { waiting: "waiting to be asked", asked: "tidying up", ready: "ready", gone: "ended", lost: "waiting for its turn", starting: "starting", told: "awake, checking in", back: "back", blocked: "needs you", failed: "did not come back" };
 const key = (m) => m ?? "";
 
 // One machine's files: null when the tool isn't there or the machine can't be reached.
@@ -27,10 +28,25 @@ async function read(machine) {
   return snap ? { saved: Object.values(snap.agents ?? {}).filter((a) => !a.gone).length } : null;
 }
 
-const tally = (run) => {
-  const all = Object.values(run.agents);
-  return { all: all.length, done: all.filter((a) => DONE.includes(a.state)).length, stuck: all.filter((a) => a.state === "blocked" || a.state === "failed").length };
-};
+// What each agent is up to, in one place: its light, its row and the count must never disagree.
+// tone: "done" is green, "wait" yellow, "stuck" red, "later" has not started.
+function look(run, machine) {
+  const live = new Map(terminals().map((x) => [x.address, x.status]));
+  return Object.entries(run.agents).map(([addr, a]) => {
+    const at = machine ? `${machine}/${addr}` : addr, status = live.get(at);
+    const settled = Date.now() / 1000 - (a.since ?? run.at) > SETTLE;
+    let tone = DONE.includes(a.state) ? "done" : a.state === "blocked" || a.state === "failed" ? "stuck" : a.state === "waiting" || a.state === "lost" ? "later" : "wait";
+    let word = (tone === "stuck" && a.note) || WORD[a.state] || a.state;
+    // It was ready, and then a message or a person set it to work again.
+    if (run.kind === "drain" && a.state === "ready" && status === "working" && settled) [tone, word] = ["stuck", "ready, but working again"];
+    // It heard the message and stopped, but never reported: worth a look.
+    if (tone === "wait" && a.state !== "starting" && ["idle", "done"].includes(status) && settled) [tone, word] = ["stuck", "stopped, no answer"];
+    return { addr, at, title: a.title ?? addr, tone, word };
+  });
+}
+const count = (agents, tone) => agents.filter((a) => a.tone === tone).length;
+const ORDER = ["stuck", "wait", "later", "done"];
+const go = (at) => command("agent.focus", { terminal: at });
 
 export default class AgentRevive extends View {
   init(_props, cx) {
@@ -39,6 +55,7 @@ export default class AgentRevive extends View {
     this.busy = {}; // machine -> the button that was pressed
     this.error = {};
     this.loading = new Set(); // machines being read
+    this.held = {}; // machine -> what its lights said at the last look
     this.panel = !!props()?.overlay;
     if (checking()) return;
     if (this.panel) this.refresh(machines().map((m) => m.name), cx);
@@ -89,10 +106,15 @@ export default class AgentRevive extends View {
       const fresh = await read(m);
       const was = this.seen[key(m)]; // after the wait: a button may have loaded it meanwhile
       const now = fresh ?? (was?.run ? was : null); // a machine that is down keeps its last lights
-      if (JSON.stringify(now) === JSON.stringify(was)) return;
-      this.seen[key(m)] = now;
-      changed = true;
-      if (!this.panel && was?.run && now?.run?.kind === was.run.kind && now.run.done && !was.run.done) await this.celebrate(now.run);
+      if (JSON.stringify(now) !== JSON.stringify(was)) {
+        this.seen[key(m)] = now;
+        changed = true;
+      }
+      const agents = now?.run ? look(now.run, m) : [], before = this.held[key(m)];
+      const held = { kind: now?.run?.kind, clear: count(agents, "done") === agents.length, words: agents.map((a) => a.word).join() };
+      this.held[key(m)] = held;
+      if (held.words !== before?.words) changed = true; // an agent can go back to work without a change in the file
+      if (!this.panel && held.kind && held.clear && before?.kind === held.kind && !before.clear) await this.celebrate(now.run);
     }));
     if (!this.panel) {
       const active = Object.keys(this.seen).filter((m) => this.seen[m]?.run && (this.seen[m].run.kind === "drain" || !this.seen[m].run.done)).sort();
@@ -113,7 +135,7 @@ export default class AgentRevive extends View {
       if (last === id) return;
       await writeTextFile(file, id, last);
     } catch { return; }
-    const { all } = tally(run);
+    const all = Object.keys(run.agents).length;
     const took = Math.max(1, Math.round((run.done - run.at) / 60));
     if (run.kind === "drain") notify({ title: `All clear on ${run.host}`, body: `${all} agents tidied up. It is safe to restart.`, level: "success", timeout: 12000 });
     else notify({ title: `Everyone is back on ${run.host}`, body: `${all} agents online in ${took} min.`, level: "success", timeout: 12000 });
@@ -128,8 +150,12 @@ export default class AgentRevive extends View {
     cx.notify();
     if (verb === "drain") setShared("revive.active", [...new Set([...(shared("revive.active") ?? []), m])].sort());
     cx.spawn(async (cx) => {
-      const r = await tool(verb, machine, 300000).catch((e) => ({ code: 1, stderr: String(e) }));
-      this.busy[m] = null;
+      const work = tool(verb, machine, 300000).catch((e) => ({ code: 1, stderr: String(e) })).finally(() => { this.busy[m] = null; });
+      while (this.busy[m]) { // each light as soon as it changes
+        await Promise.race([work, cx.sleep(1000)]);
+        if (this.busy[m]) await this.load([machine], cx);
+      }
+      const r = await work;
       if (r.code) this.error[m] = (r.stderr || r.stdout || "it did not answer").trim().split("\n").pop();
       await this.load([machine], cx);
       cx.notify();
@@ -139,14 +165,17 @@ export default class AgentRevive extends View {
   // --- the line in the status bar
 
   line() {
-    const runs = Object.values(this.seen).map((s) => s?.run).filter(Boolean);
-    const run = runs.find((r) => !r.done) ?? runs.find((r) => r.kind === "drain") ?? runs.find((r) => Date.now() / 1000 - r.done < 600);
-    if (!run) {
+    const runs = Object.entries(this.seen).filter(([, s]) => s?.run).map(([m, { run }]) => {
+      const agents = look(run, m);
+      return { run, all: agents.length, done: count(agents, "done") };
+    });
+    const at = runs.find((r) => r.done < r.all) ?? runs.find((r) => r.run.kind === "drain") ?? runs.find((r) => Date.now() / 1000 - r.run.done < 600);
+    if (!at) {
       const n = this.seen[""]?.saved;
       return [n == null ? "no agents saved" : `↻ ${n} agents saved`, "dim"];
     }
-    const { all, done } = tally(run);
-    if (run.done) return run.kind === "drain" ? [`● ${run.host}: safe to restart`, "ansi2"] : [`● ${run.host}: all ${all} back`, "ansi2"];
+    const { run, all, done } = at;
+    if (done === all) return run.kind === "drain" ? [`● ${run.host}: safe to restart`, "ansi2"] : [`● ${run.host}: all ${all} back`, "ansi2"];
     return [`${run.host}: ${done}/${all} ${run.kind === "drain" ? "ready" : "back"}`, "working"];
   }
 
@@ -162,24 +191,28 @@ export default class AgentRevive extends View {
   // --- the panel
 
   // The signature: one light for each agent. It turns green when that agent has reported.
-  lights(run, t) {
-    return h_flex().flex_wrap().gap(5).children(Object.entries(run.agents).map(([addr, a]) => {
-      const tone = DONE.includes(a.state) ? t.ansi2 : a.state === "blocked" || a.state === "failed" ? t.blocked : t.working;
-      const lit = DONE.includes(a.state);
-      return div().id(`light-${run.host}-${addr}`).size(10).p(1).rounded(5).border_1().border_color(tone).tooltip(`${a.title}: ${WORD[a.state] ?? a.state}`)
-        .child(div().id(`glow-${run.host}-${addr}`).size_full().rounded(4).bg(tone).opacity(lit ? 1 : 0).transition("opacity", { duration: 400 }));
-    }));
+  light(id, a, size, t) {
+    const color = { done: t.ansi2, wait: t.working, stuck: t.blocked, later: t.dim }[a.tone];
+    return div().id(id).flex_none().size(size).p(1).rounded(size / 2).border_1().border_color(color)
+      .child(div().id(`glow-${id}`).size_full().rounded(size / 2 - 1).bg(color).opacity(a.tone === "done" || a.tone === "stuck" ? 1 : 0).transition("opacity", { duration: 400 }));
+  }
+
+  lights(agents, k, t) {
+    // The gap belongs to the light, so that a small target is easy to hit.
+    return h_flex().flex_wrap().mx(-3).children(agents.map((a) => div().id(`to-${k}-${a.addr}`).p(3).rounded(8).cursor_pointer().hover((s) => s.bg(t.raised))
+      .tooltip(`${a.title}: ${a.word}`).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => go(a.at))
+      .child(this.light(`light-${k}-${a.addr}`, a, 10, t))));
   }
 
   machine(m, t) {
     const name = m.name, k = key(name), s = this.seen[k], run = s?.run;
     const label = run?.host ?? name ?? "This Mac";
-    const n = run && tally(run);
+    const agents = run && look(run, name), all = agents?.length, done = run && count(agents, "done"), stuck = run && count(agents, "stuck"), clear = run && done === all;
     let text = m.layout === "unavailable" ? "offline" : !(k in this.seen) ? "looking…" : !s ? "not set up" : `${s.saved} agents saved`;
-    if (run?.kind === "drain") text = run.done ? "All clear. Safe to restart." : `${n.done} of ${n.all} ready`;
-    if (run?.kind === "revive") text = run.done ? `All ${n.all} are back` : `${n.done} of ${n.all} back`;
-    if (n?.stuck) text += n.stuck === 1 ? ", 1 needs you" : `, ${n.stuck} need you`;
-    if (run && m.layout === "unavailable") text = `Down. ${n.all} agents come back with it.`;
+    if (run?.kind === "drain") text = clear ? "All clear. Safe to restart." : `${done} of ${all} ready`;
+    if (run?.kind === "revive") text = clear ? `All ${all} are back` : `${done} of ${all} back`;
+    if (stuck) text += stuck === 1 ? ", 1 needs you" : `, ${stuck} need you`;
+    if (run && m.layout === "unavailable") text = `Down. ${all} agents come back with it.`;
     const button = (id, title, verb, strong) => h_flex().id(`${id}-${k}`).h(26).px(11).items_center().rounded(7).border_1().text_size(12).cursor_pointer()
       .border_color(strong ? t.solid : t.input).bg(strong ? t.solid : t.raised).text_color(strong ? t.solid_foreground : t.foreground)
       .hover((s) => s.opacity(0.86)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.act(name, verb, cx)).child(title);
@@ -193,31 +226,24 @@ export default class AgentRevive extends View {
       .child(v_flex().id(`machine-${k}`).flex_1().min_w(0).gap(2)
         .when(!!run, (d) => d.cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { this.open = this.open === k ? null : k; cx.notify(); }))
         .child(div().text_size(13.5).font_semibold().text_color(s ? t.foreground : t.dim).truncate().child(label))
-        .child(div().text_size(12).text_color(run?.done ? t.ansi2 : t.muted).child(text)))
+        .child(div().text_size(12).text_color(clear ? t.ansi2 : t.muted).child(text)))
       .when(!!action, (d) => d.child(action));
     const box = v_flex().flex_none().px(16).py(12).gap(10).border_b(1).border_color(t.border).child(head);
     if (this.error[k]) box.child(div().text_size(12).text_color(t.blocked).child(this.error[k]));
-    if (run) box.child(this.lights(run, t));
+    if (run) box.child(this.lights(agents, k, t));
     // Who holds it up shows by itself; a click on the machine lists everyone.
-    if (run) box.children(this.rows(run, name, this.open === k, t));
+    if (run) box.children(this.rows(agents, k, this.open === k, t));
     return box;
   }
 
-  rows(run, machine, all, t) {
-    const live = new Map(terminals().map((x) => [x.address, x.status]));
-    return Object.entries(run.agents).flatMap(([addr, a]) => {
-      const at = machine ? `${machine}/${addr}` : addr;
-      // It heard the message and stopped, but never reported: worth a look.
-      const quiet = (a.state === "asked" || a.state === "told") && ["idle", "done"].includes(live.get(at)) && Date.now() / 1000 - run.at > 60;
-      // It was ready, and then a message or a person set it to work again.
-      const again = run.kind === "drain" && a.state === "ready" && live.get(at) === "working" && Date.now() / 1000 - run.at > 60;
-      const stuck = quiet || again || a.state === "blocked" || a.state === "failed";
-      if (!all && !stuck) return [];
-      return [h_flex().id(`row-${machine}-${addr}`).gap(8).items_center().text_size(12).cursor_pointer().hover((s) => s.opacity(0.8))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => command("agent.focus", { terminal: at }))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(a.title ?? addr))
-        .child(div().flex_none().max_w(200).truncate().text_color(stuck ? t.blocked : t.dim).child(quiet ? "stopped, no answer" : again ? "ready, but working again" : (a.state === "failed" || a.state === "blocked") && a.note ? a.note : WORD[a.state] ?? a.state))];
-    });
+  rows(agents, k, all, t) {
+    // Who holds it up comes first.
+    return ORDER.flatMap((tone) => agents.filter((a) => a.tone === tone && (all || tone !== "done"))).map((a) =>
+      h_flex().id(`row-${k}-${a.addr}`).gap(8).items_center().text_size(12).cursor_pointer().hover((s) => s.opacity(0.8))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => go(a.at))
+        .child(this.light(`dot-${k}-${a.addr}`, a, 8, t))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(a.title))
+        .child(div().flex_none().max_w(200).truncate().text_color(a.tone === "stuck" ? t.blocked : a.tone === "wait" ? t.working : t.dim).child(a.word)));
   }
 
   render() {

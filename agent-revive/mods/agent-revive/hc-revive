@@ -9,7 +9,7 @@
   hc-revive tick            for the timer: revive after a restart, else save what changed
   hc-revive install         put the tool in ~/.local/bin, and on Linux enable its user timer
 """
-import contextlib, fcntl, glob, json, os, re, shlex, shutil, sqlite3, subprocess, sys, time
+import contextlib, fcntl, glob, json, mmap, os, re, shlex, shutil, sqlite3, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 HOME = os.path.expanduser("~")
@@ -28,6 +28,7 @@ os.environ["PATH"] = ":".join([HOME + "/.local/bin", os.environ.get("PATH", ""),
 
 GRACE = 300  # a shutdown stops agents one by one, so one that is gone stays saved this long
 FULL = 600  # look at every terminal again this often, even when nothing seems to change
+SETTLE = 60  # an agent that reported still ends its turn; after this long it is at work again
 SLOTS = 4  # agents that start at the same time on a cold machine
 SHELLS = ("sh", "bash", "zsh", "fish", "nu", "dash")
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -270,32 +271,38 @@ def save(now_epoch, force=False):
 
 # --- goals -------------------------------------------------------------------------------------
 
-def transcript(session):
-    """The records of a Claude session, oldest first, without the large ones that nobody here needs."""
+def newest(session, mark):
+    """The records of a Claude session that contain mark, newest first. A transcript can be hundreds of megabytes."""
     for path in glob.glob("%s/.claude/projects/*/%s.jsonl" % (HOME, session)):
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"goal_status"' in line or line.startswith('{"parentUuid"') and '"type":"assistant"' in line:
-                    with contextlib.suppress(ValueError):
-                        yield json.loads(line)
+        with contextlib.suppress(OSError, ValueError), open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            end = len(m)
+            while True:
+                at = m.rfind(mark, 0, end)
+                if at < 0:
+                    break
+                end, stop = m.rfind(b"\n", 0, at) + 1, m.find(b"\n", at)
+                with contextlib.suppress(ValueError):
+                    yield json.loads(m[end:stop if stop >= 0 else len(m)])
 
 
 def goal(agent, session):
     """A Claude agent's goal as (text, state), or None. State: open, done (reached), or held (cleared)."""
-    last = None
-    for d in transcript(session) if agent == "claude" else ():
+    for d in newest(session, b'"goal_status"') if agent == "claude" else ():
         a = d.get("attachment") or {}
-        last = a if a.get("type") == "goal_status" else last
-    return last and (last["condition"], "open" if not last["met"] else "held" if last.get("sentinel") else "done")
+        if a.get("type") == "goal_status":
+            return a["condition"], "open" if not a["met"] else "held" if a.get("sentinel") else "done"
+    return None
 
 
 def level(agent, session):
     """The model and effort at the end of the session. A resume keeps Claude's model, and loses the rest."""
     model = effort = None
     if agent == "claude":
-        for d in transcript(session):
+        for d in newest(session, b'"type":"assistant"'):
             if d.get("type") == "assistant" and not d.get("isSidechain") and str((d.get("message") or {}).get("model")).startswith("claude"):
-                model, effort = d["message"]["model"], d.get("effort") or effort
+                model, effort = model or d["message"]["model"], effort or d.get("effort")
+                if effort:
+                    break
     elif agent == "codex":  # its goal mode is an effort too: "persistent"
         for path in sorted(glob.glob(HOME + "/.codex/state_*.sqlite"), reverse=True)[:1]:
             with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5)) as db:
@@ -343,11 +350,18 @@ def shown(entry):
     return {k: entry.get(k) for k in ("title", "where", "agent", "session")}
 
 
+def working():
+    return [t["address"] for t in (hc("ls") or {}).get("terminals", []) if t.get("status") == "working"]
+
+
 def ask(snap):
     """Tell each agent that has not heard yet. A blocked agent waits for a person, so it is tried again later."""
-    run = load(RUN)
     here = {a: e for a, e in snap["agents"].items() if not e.get("gone")}
-    todo = [a for a in here if run["agents"].get(a, {}).get("state") in (None, "blocked")]
+    with run_file() as run:  # list them all before the first one is asked: a short list would look all clear
+        for addr, e in here.items():
+            if run.get("kind") == "drain":
+                run["agents"].setdefault(addr, dict(shown(e), state="waiting"))
+        todo = [a for a in here if run.get("agents", {}).get(a, {}).get("state") in ("waiting", "blocked")]
     text = ("[hc-revive] %s goes down for maintenance soon. Please tidy up now and start nothing new. "
             "This session resumes by itself after the restart, and a message then tells you to start everything again.\n"
             "1. Finish or stop the step you are on. Leave no half-written file and no half-done push or merge. Do not commit work you would not normally commit.\n"
@@ -356,32 +370,31 @@ def ask(snap):
             "Do not use /tmp or a session scratchpad for this, because a reboot can clear them. Write no passwords or keys.\n"
             "3. Stop what you run in the background on %s. If you have a goal, it is taken off for now and set again after the restart.\n"
             "4. Run this, with one line on where you are:\n%s ready TERMINAL \"<where you are, what comes next>\"\n"
-            "Then wait.") % (HOST, NOTES, HOST, CALL)
+            "Then wait. If another agent sends you a message before the restart, leave it and answer it afterwards.") % (HOST, NOTES, HOST, CALL)
 
     def tell(addr):
-        e = here[addr]
+        e, code, err = here[addr], 0, ""
         has = goal(e["agent"], e["session"])
         if has and has[1] == "open":  # an open goal sends the agent on each time it stops, also after "ready"
             with run_file() as run:  # on disk first: from here on it is the only copy
-                run["agents"].setdefault(addr, dict(shown(e), state="blocked"))["goal"] = has[0]
+                if run.get("kind") != "drain":
+                    return
+                run["agents"][addr]["goal"] = has[0]
             type_goal(addr, None)
-        if addr == OWN:
-            return addr, "asked", None
-        code, _, err = sh("hc", "send", addr, text.replace("TERMINAL", addr), timeout=90)
-        return addr, {0: "asked", 9: "blocked"}.get(code, "failed"), err.strip()[-200:] if code else None
+        if addr != OWN:
+            code, _, err = sh("hc", "send", addr, text.replace("TERMINAL", addr), timeout=90)
+        with run_file() as run:
+            a = run.get("agents", {}).get(addr)
+            if run.get("kind") == "drain" and a["state"] != "ready":  # it can answer before the send returns
+                a.update(state={0: "asked", 9: "blocked"}.get(code, "failed"), note=err.strip()[-200:] if code else None, since=int(time.time()))
 
-    with ThreadPoolExecutor(6) as pool:
-        for addr, state, err in pool.map(tell, todo):
-            with run_file() as run:
-                was = run["agents"].get(addr, {})
-                if run.get("kind") == "drain" and was.get("state") not in ("ready",):
-                    run["agents"][addr] = dict(shown(here[addr]), state=state, note=err, goal=was.get("goal"))
+    with ThreadPoolExecutor(12) as pool:  # they mostly wait: a send holds on for a person's unfinished draft
+        list(pool.map(tell, todo))
     with run_file() as run:
         for addr, a in run.get("agents", {}).items():
             if run["kind"] == "drain" and addr not in here:
                 a["state"] = "gone"
-        still = [t["address"] for t in (hc("ls") or {}).get("terminals", []) if t.get("status") == "working"]
-        still = [a for a in still if run["agents"].get(a, {}).get("state") == "ready" and run["agents"][a]["agent"] == "codex"]
+        still = [a for a in working() if run.get("agents", {}).get(a, {}).get("state") == "ready" and run["agents"][a]["agent"] == "codex"]
     for addr in still:  # Codex in its goal mode goes on until someone presses escape
         sh("hc", "interrupt", addr)
 
@@ -397,7 +410,8 @@ def drain():
                 shutil.rmtree(NOTES, ignore_errors=True)  # those of the last maintenance
                 os.makedirs(NOTES)
                 run.clear()
-                run.update(kind="drain", host=HOST, at=int(time.time()), agents={})
+                run.update(kind="drain", host=HOST, at=int(time.time()), agents={
+                    a: dict(shown(e), state="waiting") for a, e in snap["agents"].items() if not e.get("gone")})
         ask(snap)
     status()
 
@@ -425,10 +439,10 @@ def report(state, kind, words):
         if run.get("kind") != kind:
             sys.exit("hc-revive: nothing to report, %s is not %s" % (HOST, "preparing for maintenance" if kind == "drain" else "coming back from a restart"))
         a = run["agents"].get(addr) or sys.exit("hc-revive: %s is not on the list. See: hc-revive status" % addr)
-        a.update(state=state, note=note or None)
+        a.update(state=state, note=note or None, since=int(time.time()))
         done = sum(x["state"] in DONE for x in run["agents"].values())
         total = len(run["agents"])
-    print("Noted: %d of %d %s." % (done, total, state) + (" Wait here now. You get a message after the restart." if state == "ready" else ""))
+    print("Noted: %d of %d %s." % (done, total, state) + (" Wait here now. You get a message after the restart. Leave messages from other agents until then." if state == "ready" else ""))
 
 
 # --- after a restart ---------------------------------------------------------------------------
@@ -455,7 +469,7 @@ def command(addr, a, planned):
             "Commands, servers, watchers and subagents that you ran there are gone. Files on disk are as you left them.\n"
             "1. Run this first, so that your user can see you are online: %s back %s\n"
             "2. If you were in the middle of work, or had anything running: %scheck what was cut off (a half-written file, a commit, a push) and repair it. "
-            "Start again everything you had running that is still needed (servers, watchers, loops, timers, background jobs, subagents). Then continue where you left off.\n"
+            "Start again everything you had running that is still needed (servers, watchers, loops, timers, background jobs, subagents). Then continue where you left off, and answer messages from other agents that you left.\n"
             "3. Agents you had in Herdr terminals on %s are being resumed in the same way, under the same addresses. Look at `hc ls` before you start a replacement.\n"
             "4. If you had a goal, it is set again for you.\n"
             "5. If your work was finished, or you were waiting for a person, only do step 1 and wait.") % (
@@ -602,12 +616,15 @@ def status():
             print("  %-6s %-6s %s  %s" % (addr, e["agent"], e["session"], e["title"]))
         return
     rows = run["agents"]
+    drains = run["kind"] == "drain"
+    for addr in working() if drains else ():  # it was ready, and then something set it to work again
+        if rows.get(addr, {}).get("state") == "ready" and time.time() - rows[addr].get("since", 0) > SETTLE:
+            rows[addr]["state"] = "working"
     done = sum(a["state"] in DONE for a in rows.values())
-    word = "ready" if run["kind"] == "drain" else "back"
-    print("%s: %d of %d %s%s" % (HOST, done, len(rows), word, ". Safe to restart." if run["kind"] == "drain" and run.get("done") else ""))
+    print("%s: %d of %d %s%s" % (HOST, done, len(rows), "ready" if drains else "back", ". Safe to restart." if drains and done == len(rows) else ""))
     for addr, a in sorted(rows.items(), key=lambda kv: kv[1]["state"] in DONE):
         held = "" if not a.get("goal") else "  [goal set again]" if a.get("goal_set") else "  [goal saved]"
-        print("  %-6s %-9s %s%s%s" % (addr, a["state"], a.get("title"), held, "  (%s)" % a["note"] if a.get("note") else ""))
+        print("  %-6s %-9s %s%s%s" % (addr, {"lost": "waiting"}.get(a["state"], a["state"]), a.get("title"), held, "  (%s)" % a["note"] if a.get("note") else ""))
 
 
 # --- Linux set-up ------------------------------------------------------------------------------

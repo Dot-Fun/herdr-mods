@@ -131,6 +131,36 @@ class Revive(unittest.TestCase):
         self.assertEqual(agents["t2"]["note"], "note of t2")
         self.assertTrue(r.load(r.RUN)["planned"])
 
+    def test_everyone_is_on_the_list_before_the_first_one_is_asked(self):
+        seen, goals = [], {"t1": ("ship it", "open")}
+        r.store(r.RUN, {"kind": "drain", "at": 1, "agents": {}})
+        old, r.goal = r.goal, lambda _, session: goals.get(session)
+        self.addCleanup(setattr, r, "goal", old)
+
+        def hc(*cmd, **_):
+            run = r.load(r.RUN)
+            if cmd[1] == "send":
+                seen.append((cmd[2], cmd[3][:6], len(run["agents"]), "done" in run, run["agents"][cmd[2]]["state"]))
+            return 0, "{}", ""
+        r.sh = hc
+        r.ask({"agents": {t: entry(session=t) for t in ("t1", "t2", "t3")}})
+        self.assertEqual({s[2:] for s in seen}, {(3, False, "waiting")})  # never "blocked", never a short list
+        self.assertIn(("t1", "/goal "), [s[:2] for s in seen])
+        agents = r.load(r.RUN)["agents"]
+        self.assertEqual({a["state"] for a in agents.values()}, {"asked"})
+        self.assertEqual(agents["t1"]["goal"], "ship it")
+
+    def test_the_newest_goal_counts(self):
+        def line(met, **kw):
+            return json.dumps({"attachment": dict(type="goal_status", condition="ship it", met=met, **kw)}, separators=(",", ":")) + "\n"
+        old, r.HOME = r.HOME, tmp.name
+        self.addCleanup(setattr, r, "HOME", old)
+        os.makedirs(tmp.name + "/.claude/projects/x", exist_ok=True)
+        for lines, state in (([line(False)], "open"), ([line(False), line(True, sentinel=True), "cut off \"goal_status\""], "held"), ([line(True, sentinel=True), line(True)], "done")):
+            with open("%s/.claude/projects/x/%s.jsonl" % (tmp.name, SID), "w") as f:
+                f.write("".join(lines))
+            self.assertEqual(r.goal("claude", SID), ("ship it", state))
+
     def test_a_restart_right_after_a_check_is_not_skipped(self):
         r.store(r.SNAP, {"version": 3, "epoch": OLD, "full": 0, "mark": None, "agents": {"t1": entry()}})
         open(r.STATE + "/tick.stamp", "w").close()

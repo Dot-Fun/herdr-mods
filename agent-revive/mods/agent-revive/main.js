@@ -209,12 +209,14 @@ export default class AgentRevive extends View {
       const at = machine ? `${machine}/${addr}` : addr;
       // It heard the message and stopped, but never reported: worth a look.
       const quiet = (a.state === "asked" || a.state === "told") && ["idle", "done"].includes(live.get(at)) && Date.now() / 1000 - run.at > 60;
-      const stuck = quiet || a.state === "blocked" || a.state === "failed";
+      // It was ready, and then a message or a person set it to work again.
+      const again = run.kind === "drain" && a.state === "ready" && live.get(at) === "working" && Date.now() / 1000 - run.at > 60;
+      const stuck = quiet || again || a.state === "blocked" || a.state === "failed";
       if (!all && !stuck) return [];
       return [h_flex().id(`row-${machine}-${addr}`).gap(8).items_center().text_size(12).cursor_pointer().hover((s) => s.opacity(0.8))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => command("agent.focus", { terminal: at }))
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(a.title ?? addr))
-        .child(div().flex_none().max_w(200).truncate().text_color(stuck ? t.blocked : t.dim).child(quiet ? "stopped, no answer" : (a.state === "failed" || a.state === "blocked") && a.note ? a.note : WORD[a.state] ?? a.state))];
+        .child(div().flex_none().max_w(200).truncate().text_color(stuck ? t.blocked : t.dim).child(quiet ? "stopped, no answer" : again ? "ready, but working again" : (a.state === "failed" || a.state === "blocked") && a.note ? a.note : WORD[a.state] ?? a.state))];
     });
   }
 

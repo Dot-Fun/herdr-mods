@@ -42,6 +42,9 @@ One line in the status bar that counts the saved agents, and a panel that takes 
 - "No, exit" is preselected at the trust question. Read the screen, and press enter only when the marker is on the yes line.
 - After a boot, the core's `PATH` can miss `node`. Save the one that worked.
 - Write the state to disk before `hc send`, so that a crash cannot send twice.
+- An agent cannot set its own goal. Type `/goal <text>` into its terminal, without `HC_TERMINAL_ID` in the environment: `hc` signs what an agent sends, and a signed command is only a message.
+- Claude restores an open goal on resume by itself, but an open goal keeps an agent from waiting before the restart. Clear it, and save it first. In the transcript, the last `goal_status` tells: `met: false` is open, `met: true` with `sentinel` is cleared, `met: true` alone is reached.
+- A resumed Claude keeps its model and loses its effort. A resumed Codex loses its effort and writes the default over the saved one. Read both before the start: the last `assistant` record of the Claude transcript, and `threads` in `~/.codex/state_*.sqlite`.
 - Agents like to write notes in `/tmp` or a session scratchpad, and a reboot can clear those. Name the file in the message.
 - Agents write `run.json` while a revive runs. Hold its lock only for one read and write.
 - Codex can run commands in a process outside its terminal, without `HC_TERMINAL_ID`. So the command names the terminal.
@@ -57,5 +60,6 @@ One line in the status bar that counts the saved agents, and a panel that takes 
 
 - `python3 test-hc-revive.py` and `herdr-app check mods/agent-revive` pass.
 - In a separate `HC_SESSION`, with two agents in one folder and one background agent: `drain` ends with all `ready`. Kill the core and its holder with `kill -9`, start the core, and run `tick`. All report `back`, and each still knows a codeword you gave it before.
+- With an open goal and an effort that is not the default, both are back after the restart, and the agent stayed quiet between `ready` and the restart.
 - An agent in the home folder, where Claude always asks for trust, comes back without help.
 - `time hc-revive tick` stays near 0.1 seconds when nothing changed.

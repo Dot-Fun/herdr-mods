@@ -15,7 +15,7 @@ Each machine has one light for each agent. Green: the agent says it is ready. Ye
 
 The agents [come back by themselves](resume-after-a-restart.md).
 
-**Call it off** tells the agents to go on. A click on a machine's name lists all its agents.
+**Call it off** tells the agents to go on, and sets their goals again. A click on a machine's name lists all its agents.
 
 The same from a terminal on that machine:
 
@@ -29,10 +29,17 @@ hc-revive cancel    # call it off
 
 An agent in the middle of work writes a file for itself, `~/.local/state/hc-revive/notes/<terminal>.md`: what it was doing, what comes next, and each server, watcher or job it had running, with the command to start it. After the restart its message points to that file. A reboot does not clear the folder. The next **Prepare to restart** does.
 
+## Goals
+
+An open goal (`/goal` in Claude Code) sends an agent on each time it stops, also after it said it is ready. So Agent Revive saves each open goal and takes it off before the agent tidies up. After the restart it types the goal in again, and checks that it took. A goal that was reached stays off.
+
+Codex keeps its goal mode as an effort level, `persistent`. It goes on until someone presses escape, so Agent Revive presses it after the agent is ready.
+
 ## Good to know
 
 - The panel does not restart the machine. You do.
 - An agent that waits for a permission or an answer from you cannot hear the message. It turns red, and is asked again every two minutes.
 - An agent that stops without a report shows `stopped, no answer` after a minute. Open it to see why.
+- An agent that was ready and then got new work shows `ready, but working again`. Look at it before you restart.
 - An agent that starts while you wait is asked too.
 - It covers the agents of your user on that machine, not those of other users.

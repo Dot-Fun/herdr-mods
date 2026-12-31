@@ -9,7 +9,7 @@
   hc-revive tick            for the timer: revive after a restart, else save what changed
   hc-revive install         put the tool in ~/.local/bin, and on Linux enable its user timer
 """
-import contextlib, fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
+import contextlib, fcntl, glob, json, os, re, shlex, shutil, sqlite3, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 HOME = os.path.expanduser("~")
@@ -21,6 +21,8 @@ ME = os.path.abspath(__file__)
 BIN = HOME + "/.local/bin/hc-revive"
 # What an agent types. It names its terminal, because Codex can run commands outside of it.
 CALL = ("HC_REVIVE_STATE=%s " % shlex.quote(STATE) if os.environ.get("HC_REVIVE_STATE") else "") + shlex.quote(ME)
+# hc signs what an agent sends with its terminal, and a signed "/goal" is a message, not a command.
+OWN = os.environ.pop("HC_TERMINAL_ID", None)
 HOST = os.uname().nodename.split(".")[0].lower()
 os.environ["PATH"] = ":".join([HOME + "/.local/bin", os.environ.get("PATH", ""), "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"])
 
@@ -266,6 +268,75 @@ def save(now_epoch, force=False):
     return snap
 
 
+# --- goals -------------------------------------------------------------------------------------
+
+def transcript(session):
+    """The records of a Claude session, oldest first, without the large ones that nobody here needs."""
+    for path in glob.glob("%s/.claude/projects/*/%s.jsonl" % (HOME, session)):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"goal_status"' in line or line.startswith('{"parentUuid"') and '"type":"assistant"' in line:
+                    with contextlib.suppress(ValueError):
+                        yield json.loads(line)
+
+
+def goal(agent, session):
+    """A Claude agent's goal as (text, state), or None. State: open, done (reached), or held (cleared)."""
+    last = None
+    for d in transcript(session) if agent == "claude" else ():
+        a = d.get("attachment") or {}
+        last = a if a.get("type") == "goal_status" else last
+    return last and (last["condition"], "open" if not last["met"] else "held" if last.get("sentinel") else "done")
+
+
+def level(agent, session):
+    """The model and effort at the end of the session. A resume keeps Claude's model, and loses the rest."""
+    model = effort = None
+    if agent == "claude":
+        for d in transcript(session):
+            if d.get("type") == "assistant" and not d.get("isSidechain") and str((d.get("message") or {}).get("model")).startswith("claude"):
+                model, effort = d["message"]["model"], d.get("effort") or effort
+    elif agent == "codex":  # its goal mode is an effort too: "persistent"
+        for path in sorted(glob.glob(HOME + "/.codex/state_*.sqlite"), reverse=True)[:1]:
+            with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5)) as db:
+                model, effort = db.execute("select model, reasoning_effort from threads where id = ?", (session,)).fetchone() or (None, None)
+    return model, effort
+
+
+def without(flags, *names):
+    """The flags without these and their values."""
+    return [f for i, f in enumerate(flags) if f.partition("=")[0] not in names and flags[i - 1:i] not in [[n] for n in names if n.startswith("-") and n in VALUE["claude"] + VALUE["codex"]]]
+
+
+def type_goal(addr, text):
+    """Type the goal command, as a person would: an agent cannot set its own goal. No text: take the goal off."""
+    sh("hc", "send", addr, "/goal " + (text or "clear"), timeout=90)
+
+
+def restore_goals():
+    """Give each agent that is back the goal it had, and look whether it took. Returns how many are not sure yet."""
+    waiting = 0
+    for addr, a in (load(RUN) or {}).get("agents", {}).items():
+        if not a.get("goal") or a.get("goal_set") or a["state"] not in ("told", "back"):
+            continue
+        now = goal(a["agent"], a["session"])
+        change = {}
+        if now and now[1] != "held":
+            change = {"goal_set": True}
+        elif a.get("goal_tries", 0) >= 3:
+            change = {"goal_set": True, "state": "failed", "note": "its goal did not come back. Type: /goal " + a["goal"]}
+        else:
+            waiting += 1
+            if time.time() - a.get("goal_at", 0) > 8:
+                change = {"goal_tries": a.get("goal_tries", 0) + 1, "goal_at": int(time.time())}
+        if change:
+            with run_file() as run:
+                run["agents"][addr].update(change)
+            if "goal_at" in change:
+                type_goal(addr, a["goal"])
+    return waiting
+
+
 # --- maintenance -----------------------------------------------------------------------------
 
 def shown(entry):
@@ -283,13 +354,18 @@ def ask(snap):
             "2. If you are in the middle of work, or have anything running, write to %s/TERMINAL.md what you need to pick it all up again: what you were doing, what comes next, "
             "and everything you have running with the command and folder to start it (servers, watchers, loops, timers, background jobs, subagents, agents on other machines). "
             "Do not use /tmp or a session scratchpad for this, because a reboot can clear them. Write no passwords or keys.\n"
-            "3. Stop what you run in the background on %s.\n"
+            "3. Stop what you run in the background on %s. If you have a goal, it is taken off for now and set again after the restart.\n"
             "4. Run this, with one line on where you are:\n%s ready TERMINAL \"<where you are, what comes next>\"\n"
             "Then wait.") % (HOST, NOTES, HOST, CALL)
-    own = os.environ.get("HC_TERMINAL_ID")
 
     def tell(addr):
-        if addr == own:
+        e = here[addr]
+        has = goal(e["agent"], e["session"])
+        if has and has[1] == "open":  # an open goal sends the agent on each time it stops, also after "ready"
+            with run_file() as run:  # on disk first: from here on it is the only copy
+                run["agents"].setdefault(addr, dict(shown(e), state="blocked"))["goal"] = has[0]
+            type_goal(addr, None)
+        if addr == OWN:
             return addr, "asked", None
         code, _, err = sh("hc", "send", addr, text.replace("TERMINAL", addr), timeout=90)
         return addr, {0: "asked", 9: "blocked"}.get(code, "failed"), err.strip()[-200:] if code else None
@@ -299,11 +375,15 @@ def ask(snap):
             with run_file() as run:
                 was = run["agents"].get(addr, {})
                 if run.get("kind") == "drain" and was.get("state") not in ("ready",):
-                    run["agents"][addr] = dict(shown(here[addr]), state=state, note=err)
+                    run["agents"][addr] = dict(shown(here[addr]), state=state, note=err, goal=was.get("goal"))
     with run_file() as run:
         for addr, a in run.get("agents", {}).items():
             if run["kind"] == "drain" and addr not in here:
                 a["state"] = "gone"
+        still = [t["address"] for t in (hc("ls") or {}).get("terminals", []) if t.get("status") == "working"]
+        still = [a for a in still if run["agents"].get(a, {}).get("state") == "ready" and run["agents"][a]["agent"] == "codex"]
+    for addr in still:  # Codex in its goal mode goes on until someone presses escape
+        sh("hc", "interrupt", addr)
 
 
 def drain():
@@ -332,12 +412,14 @@ def cancel():
         text = "[hc-revive] The maintenance of %s is off. Go on with what you were doing." % HOST
         with ThreadPoolExecutor(6) as pool:
             list(pool.map(lambda a: sh("hc", "send", a, text, timeout=90), told))
+            goals = [(a, e["goal"]) for a, e in was["agents"].items() if e.get("goal") and e["state"] != "gone"]
+            list(pool.map(lambda g: type_goal(*g), goals))
     print("cancelled")
 
 
 def report(state, kind, words):
     named = bool(words) and re.fullmatch(r"t[0-9a-z]+", words[0])
-    addr = words[0] if named else os.environ.get("HC_TERMINAL_ID") or sys.exit("hc-revive: name your terminal, for example: hc-revive %s t7" % state)
+    addr = words[0] if named else OWN or sys.exit("hc-revive: name your terminal, for example: hc-revive %s t7" % state)
     note = " ".join(words[1:] if named else words)[:300]
     with run_file() as run:
         if run.get("kind") != kind:
@@ -357,13 +439,14 @@ def begin(snap, now_epoch):
         if run.get("kind") == "revive" and run.get("epoch") == now_epoch:
             return
         notes = {a: e.get("note") for a, e in run.get("agents", {}).items() if e["state"] == "ready"} if run.get("kind") == "drain" else {}
+        goals = {a: e["goal"] for a, e in run.get("agents", {}).items() if e.get("goal") and not e.get("goal_set")}
         planned = run.get("kind") == "drain"
         left = {a: e["entry"] for a, e in run.get("agents", {}).items() if e["state"] in ("lost", "starting")}
         left.update(snap["agents"])
         now = int(time.time())
         run.clear()
         run.update(kind="revive", host=HOST, at=now, planned=planned, epoch=now_epoch, agents={
-            a: dict(shown(e), state="lost", since=now, note=notes.get(a), entry=e) for a, e in left.items()})
+            a: dict(shown(e), state="lost", since=now, note=notes.get(a), goal=goals.get(a), entry=e) for a, e in left.items()})
 
 
 def command(addr, a, planned):
@@ -374,18 +457,25 @@ def command(addr, a, planned):
             "2. If you were in the middle of work, or had anything running: %scheck what was cut off (a half-written file, a commit, a push) and repair it. "
             "Start again everything you had running that is still needed (servers, watchers, loops, timers, background jobs, subagents). Then continue where you left off.\n"
             "3. Agents you had in Herdr terminals on %s are being resumed in the same way, under the same addresses. Look at `hc ls` before you start a replacement.\n"
-            "4. If your work was finished, or you were waiting for a person, only do step 1 and wait.") % (
+            "4. If you had a goal, it is set again for you.\n"
+            "5. If your work was finished, or you were waiting for a person, only do step 1 and wait.") % (
         HOST, "planned maintenance" if planned else "not planned: a power cut, a crash or a reboot", addr, CALL, addr,
         "read your notes in %s/%s.md, " % (NOTES, addr) if planned and os.path.exists("%s/%s.md" % (NOTES, addr)) else "", HOST)
     if a.get("note"):
         text += "\nYour own note from before the restart: " + a["note"]
     launcher = shutil.which("rungood-" + e["agent"]) or e["agent"]
+    model, effort = level(e["agent"], e["session"])
+    flags = e["flags"]
     if e["agent"] == "claude":
-        argv = [launcher] + e["flags"] + ["--resume", e["session"], text]
+        flags = without(flags, *["--model"] * bool(model), *["--effort"] * bool(effort)) + (["--effort", effort] if effort else [])
+        argv = [launcher] + flags + ["--resume", e["session"], text]
     elif e["agent"] == "codex":
-        flags = e["flags"]
         if launcher != "codex":  # the launcher adds these itself, and Codex refuses a flag it gets twice
-            flags = [f for i, f in enumerate(flags) if f not in ("--dangerously-bypass-approvals-and-sandbox", "--sandbox") and flags[i - 1:i] != ["--sandbox"]]
+            flags = without(flags, "--dangerously-bypass-approvals-and-sandbox", "--sandbox")
+        if model:
+            flags = without(flags, "--model", "-m") + ["--model", model]
+        if effort:
+            flags += ["-c", "model_reasoning_effort=" + effort]
         argv = [launcher] + flags + ["-c", "check_for_update_on_startup=false", "resume", e["session"], text]
     else:
         argv = [launcher] + e["flags"] + ["--conversation", e["session"], "--prompt-interactive", text]
@@ -473,6 +563,8 @@ def revive():
                 if row and row["state"] in ("lost", "starting", "blocked"):  # it may have reported back by now
                     starting += row["state"] == "starting" and a["state"] == "lost"
                     row.update(change)
+        if restore_goals() and not end:
+            end = time.time() + 30
         if end:
             time.sleep(2)
 
@@ -514,7 +606,8 @@ def status():
     word = "ready" if run["kind"] == "drain" else "back"
     print("%s: %d of %d %s%s" % (HOST, done, len(rows), word, ". Safe to restart." if run["kind"] == "drain" and run.get("done") else ""))
     for addr, a in sorted(rows.items(), key=lambda kv: kv[1]["state"] in DONE):
-        print("  %-6s %-9s %s%s" % (addr, a["state"], a.get("title"), "  (%s)" % a["note"] if a.get("note") else ""))
+        held = "" if not a.get("goal") else "  [goal set again]" if a.get("goal_set") else "  [goal saved]"
+        print("  %-6s %-9s %s%s%s" % (addr, a["state"], a.get("title"), held, "  (%s)" % a["note"] if a.get("note") else ""))
 
 
 # --- Linux set-up ------------------------------------------------------------------------------

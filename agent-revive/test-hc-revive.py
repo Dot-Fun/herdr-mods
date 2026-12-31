@@ -79,6 +79,24 @@ class Revive(unittest.TestCase):
             with open(r.command(addr, {"entry": entry()}, planned)) as f:
                 self.assertEqual("/notes/" in f.read(), there)
 
+    def test_model_and_effort_come_from_the_session_not_from_the_old_flags(self):
+        level, r.level = r.level, lambda *_: ("m-now", "high")
+        self.addCleanup(setattr, r, "level", level)
+        with open(r.command("t1", {"entry": entry(flags=["--model", "m-old", "--effort", "low", "--chrome"])}, False)) as f:
+            self.assertIn(" --chrome --effort high --resume ", f.read())
+        with open(r.command("t1", {"entry": entry(agent="codex", flags=["-m", "m-old", "--no-daemon"])}, False)) as f:
+            self.assertIn(" --no-daemon --model m-now -c model_reasoning_effort=high ", f.read())
+
+    def test_a_goal_is_set_again_until_it_took_and_never_after_it_was_reached(self):
+        for state, sends in (("held", 1), ("open", 0), ("done", 0)):
+            r.store(r.RUN, {"kind": "revive", "at": 1, "agents": {"t1": {"state": "back", "agent": "claude", "session": SID, "goal": "ship it"}}})
+            old, r.goal = r.goal, lambda *_, s=state: ("ship it", s)
+            r.sh = hc = Fake({})
+            r.restore_goals()
+            r.goal = old
+            self.assertEqual([c[2] for c in hc.sent("send")], ["/goal ship it"] * sends)
+            self.assertEqual(r.load(r.RUN)["agents"]["t1"].get("goal_set"), None if sends else True)
+
     def test_a_busy_terminal_is_never_typed_into(self):
         a = self.begin(t1=entry())["t1"]
         r.sh = hc = Fake({"state": "live", "pid": 5, "foreground": {"pid": 9, "argv": ["vim"]}})

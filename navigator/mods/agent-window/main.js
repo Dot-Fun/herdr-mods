@@ -1,11 +1,11 @@
 // The title bar of a floating agent window. tabs-dnd opens one in place of Herdr's peek: who the
 // agent is, where it lives, how it's doing, then Go to (its pane) or Keep (a helper without a pane
-// gets a tab) and close. Props: { terminal, overlay }. keepSpace is from Herdr's peek mod.
+// gets a tab) and close. Props: { terminal, old, overlay }. keepSpace is from Herdr's peek mod.
 // Still on purpose: a redraw of any mod redraws the whole window, so nothing here animates by itself.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, terminals, panes, spaces, run, theme, props, shared, closeOverlay } from "herdr";
+import { agents, terminals, panes, spaces, run, theme, props, shared, setShared, closeOverlay, checking } from "herdr";
 
 const WORDS = { working: "working", blocked: "needs you", done: "finished", idle: "idle" };
 const FACE = { working: "Determined", blocked: "Worried", done: "Happy" };
@@ -43,6 +43,18 @@ function keepSpace(machine, parent, all) {
 }
 
 export default class AgentWindow extends View {
+  // tabs-dnd must know which windows are open, to tell a click in one from a new peek.
+  init() {
+    const { terminal, overlay } = props() ?? {};
+    if (terminal && !checking()) setShared("agent-window.open", { ...shared("agent-window.open"), [terminal]: overlay });
+    Object.assign(this, { terminal, overlay });
+  }
+
+  async close() {
+    const { [this.terminal]: overlay, ...rest } = shared("agent-window.open") ?? {};
+    if (overlay && overlay === this.overlay) setShared("agent-window.open", rest);
+  }
+
   // An agent with a pane needs only agents(). The longer lists are read for the others.
   who(terminal) {
     const list = agents();
@@ -88,6 +100,17 @@ export default class AgentWindow extends View {
       .child(w.pane ? "Go to" : "Keep");
     const pic = face(w.pane, w.status, w.program, t);
     return h_flex().id("agent-window").size_full().px(10).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border).text_size(12.5)
+      // Drawn, so what is under it can go: the peek, and this terminal's earlier window. The short wait
+      // lets a terminal on another machine join this window first, or it is resized in between.
+      .on_size_change((_size, cx) => {
+        if (this.drawn) return;
+        this.drawn = true;
+        cx.spawn(async (cx) => {
+          await cx.sleep(16);
+          run("overlay.close"); // the top dialog or popup, never a window
+          if (props()?.old) closeOverlay(props().old);
+        });
+      })
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(w.name))
       .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(w.about))

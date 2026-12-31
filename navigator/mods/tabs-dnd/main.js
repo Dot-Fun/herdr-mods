@@ -43,7 +43,7 @@ export default class Tabs extends View {
     });
     this.trail = new Trail();
     this.floating = null; // the terminal with the keyboard outside the panes
-    this.floats = 0; // floating windows opened so far
+    if (!checking()) setShared("agent-window.open", {}); // no window outlives the app or this layout
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
@@ -165,33 +165,38 @@ export default class Tabs extends View {
 
   // A Cmd-click on a terminal address, or a click on a helper in the agents list, opens Herdr's peek:
   // a dialog that covers the tab. It takes the keyboard, so a terminal has the focus and no pane does.
-  // Close the dialog. If the focus then moves, it was a peek: open the terminal as a floating window.
-  // If it stays, it is a floating window you clicked in, which overlay.close leaves alone.
+  // Herdr draws the peek before a mod can see it. So open the floating window right over it. That window
+  // closes the peek once it is drawn: nothing blinks or moves, and the terminal is resized once.
   // focused() also changes on every text selection, so render reads it only when no pane has the focus.
   watchPeek(pane, cx) {
-    const outside = () => { const f = focused(); return f && !f.pane ? f.terminal : null; };
-    const terminal = pane ? null : outside();
+    const f = pane ? null : focused();
+    const terminal = f && !f.pane ? f.terminal : null;
     if (terminal === this.floating) return;
     this.floating = terminal;
-    if (!terminal || checking()) return;
+    // A layout can show a terminal in a block of its own: a click in it is no peek.
+    if (!terminal || checking() || JSON.stringify(layout()).includes(`"terminal":${JSON.stringify(terminal)}`)) return;
+    const old = shared("agent-window.open")?.[terminal];
+    if (!old) return this.float(terminal);
+    // Its window is open: a click in that window, or a second peek. Close the dialog. If the focus then
+    // moves, it was a peek: open the window again, in front of the others.
     cx.spawn(async (cx) => {
       run("overlay.close");
-      for (let i = 0; i < 8; i++) {
-        await cx.sleep(20);
-        if (outside() !== terminal) return this.float(terminal);
+      for (let i = 0; i < 5; i++) {
+        await cx.sleep(i && 4);
+        if (focused()?.terminal !== terminal || focused().pane) return this.float(terminal, old);
       }
     });
   }
 
-  // The key makes a second click bring the open window to the front, and Herdr remember its spot.
-  float(terminal) {
+  // As large as the peek, and in its place. No key: with one, Herdr opens it where you last dropped it.
+  float(terminal, old) {
     const { width: w, height: h } = globalThis.window.viewport_size(), zoom = settings().zoom;
-    const width = Math.round(w * 0.5 / zoom), height = Math.round(h * 0.6 / zoom);
-    // A new one opens a little lower and to the right of the last, so none hides another.
-    const shift = (this.floats++ % 5) * 30;
-    openOverlay({ kind: "window", key: `agent-window:${terminal}`, width, height, at: { x: Math.round(w * 0.25) + shift, y: Math.round(h * 0.15) + shift },
+    // Beside other open windows, it sits a little lower and to the right, so none hides another.
+    const shift = (Object.keys(shared("agent-window.open") ?? {}).filter(t => t !== terminal).length % 3) * 30;
+    openOverlay({ kind: "window", width: Math.round(w * 0.8 / zoom), height: Math.round(h * 0.8 / zoom),
+      at: { x: Math.round(w * 0.1) + shift, y: Math.round(h * 0.1) + shift },
       layout: { type: "column", children: [
-        { type: "block", size: { px: 38 }, content: { mod: "agent-window", props: { terminal } } },
+        { type: "block", size: { px: 38 }, content: { mod: "agent-window", props: { terminal, old } } },
         { type: "block", content: { terminal } },
       ] } });
   }

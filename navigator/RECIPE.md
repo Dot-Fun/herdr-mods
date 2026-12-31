@@ -18,7 +18,7 @@ The window is Herdr's `main` layout at app version 0.1.16, with two blocks chang
 
 ![Floating windows](docs/floating-windows.png)
 
-A **floating window** is 50% of the window wide and 60% high. The first opens at 25% from the left and 15% from the top, and each new one 30px lower and further right, back to the start after five. Its title bar is 38px, `surface`, with a 1px `border` line under it, 10px side padding, 8px gap and 12.5px text. From left:
+A **floating window** is 80% of the window wide and high, and opens 10% from the left and the top: the size and place of Herdr's peek. With one other open it opens 30px lower and further right, with two 60px, then from the start again. Its title bar is 38px, `surface`, with a 1px `border` line under it, 10px side padding, 8px gap and 12.5px text. From left:
 
 - The agent's portrait from `pokemon-agents` (26px, 6px corners) if there is one, else the program icon (14px).
 - The name, semibold: the pane's name, or `<space> / <tab>`. For a helper without a pane, its terminal name.
@@ -49,7 +49,8 @@ While you drag:
 - **Grip drag**: the app's own grip moves panes inside a tab. A release over the tab bar is a cancel to the app. `tabs-dnd` sees a mouse-up with no press in the bar, and then parks the focused terminal with `place: "tab"`. This happens only if the focused pane's tab has two or more panes and no move is running.
 - A press anywhere on the overlay, or a release outside a zone, ends the drag with no change.
 
-- **Floating window**: a peek (`terminal.peek`, which a Cmd-click on an address runs) takes the keyboard, so `panes()` has no focused pane and `focused()` gives a `terminal` with `pane: null`. `tabs-dnd` sees this in `render`, runs `overlay.close` once, and looks at `focused()` every 20ms for at most 160ms. If the focus moved, it was a peek, and `tabs-dnd` opens `{ kind: "window", key: "agent-window:<address>" }` with a 38px `agent-window` block over a `{ terminal }` block, at 50% by 60% of the window. If the focus stayed, it was a click in a floating window, and nothing else happens.
+- **Floating window**: a peek (`terminal.peek`, which a Cmd-click on an address runs) takes the keyboard, so `panes()` has no focused pane and `focused()` gives a `terminal` with `pane: null`. `tabs-dnd` sees this in `render` and opens `{ kind: "window" }`, without a key, right over the peek: a 38px `agent-window` block over a `{ terminal }` block. 16ms after its first layout (`on_size_change`), `agent-window` runs `overlay.close`, which closes the peek. So there is no frame without the terminal, and the terminal is resized once.
+- **Click in a floating window**: it looks the same as a peek. `agent-window` keeps the open windows in shared `agent-window.open` (`{ <address>: <overlay id> }`, added in `init`, removed in `close`). For an address in it, `tabs-dnd` runs `overlay.close` first and looks at `focused()` at once and then every 4ms, five times. If the focus moved, it was a peek: open a new window with the prop `old`, the id of the earlier one, which `agent-window` closes after the peek. If the focus stayed, do nothing.
 - **Back and forward**: `nav.js` keeps up to 50 pane ids. `render` gives it the focused pane. A pane becomes a step when you leave it after 500ms or more, or when you press an arrow. The arrows, and the commands `tabs-dnd.back` and `tabs-dnd.forward`, run `pane.focus { pane }`. Steps without a pane in `panes()`, and steps on a machine in shared `machines.hidden`, are skipped.
 
 ## Built from
@@ -57,7 +58,7 @@ While you drag:
 - **Layout** `layouts/main-dnd.json`: Herdr's `main` 0.1.16 (`cloned_from: { name: "main", version: "0.1.16" }`). Root row, `titlebar: "none"`, `traffic_lights: [12, 16]`, `terminal_padding: [14, 12]`, `canvas` background, 1px `border` dividers. The `tabs` block has `content: { mod: "tabs-dnd" }`. The `main` block has `content: { tab: "active", pane: { header: { content: { mod: "pane-dnd" }, reveal: "always", height: 30, position: "top" }, ... } }`.
 - **`mods/tabs-dnd`**: a `mod.clone` of the shipped `tabs` at 0.1.16. `mod.json`: `place: "none"`, `title: "Tabs"`, `cloned_from: { name: "tabs", version: "0.1.16" }`. Added: `drag()`, `step()` (including `hc label` adoption + `tab.rename` on space drops, guarded by `checking()`), the reorder fade and line, the bar's mouse-up for the grip, the arrows, `go()`, `canShow()`, `watchPeek()` and `float()`, the history in `nav.js`, and a `nextCommand()` loop that takes `resume`, `back` and `forward`. Window icons `win-close.svg`, `win-max.svg`, `win-min.svg`, `win-restore.svg` (Windows only).
 - **`mods/pane-dnd`**: a `mod.clone` of the shipped `pane` at 0.1.16. `mod.json`: `place: "none"`, `title: "Pane header"`, `cloned_from: { name: "pane", version: "0.1.16" }`. Added: `drag()` (passing `movers` and `tabName` for both split and lone panes) and the header's mouse-down and mouse-up. Icons `close.svg`, `split-right.svg`, `split-down.svg`, `zoom.svg`, `unzoom.svg`.
-- **`mods/agent-window`**: new, with `keepSpace` from the shipped `peek`. `mod.json`: `place: "none"`, `title: "Agent window"`. Props: `terminal`, and `overlay` from the app. Reads `agents()`, and the longer `terminals()`, `panes()` and `spaces()` only for a terminal that is not an agent with a pane. Optional: shared `pokemon-agents` and `pokemon-agents.portraits`.
+- **`mods/agent-window`**: new, with `keepSpace` from the shipped `peek`. `mod.json`: `place: "none"`, `title: "Agent window"`. Props: `terminal`, `old` (the id of this terminal's earlier window, if it is open), and `overlay` from the app. Reads `agents()`, and the longer `terminals()`, `panes()` and `spaces()` only for a terminal that is not an agent with a pane. Optional: shared `pokemon-agents` and `pokemon-agents.portraits`.
 - **`mods/tab-drop`**: new. `mod.json`: `place: "none"`, `title: "Tab drop zones"`. Props: `bar` (the tab bar's mod name), `terminal`, `target`, `movers`, `tabName`, and `out`. Matches the spaces sidebar via `isSpacesBlock` (`id === "spaces"`, `mod === "spaces"`, or `mod === "spaces-machines"`) and renders a scrollable `"Move to space"` target list. Sets its height to `window.viewport_size().height / settings().zoom`.
 - **Keys** `keys.json`: `cmd-ctrl-left` runs `tabs-dnd.back` and `cmd-ctrl-right` runs `tabs-dnd.forward`. Add them to the `global` section of the person's own `keys.json`. Do not replace the file.
 - **herdr functions**: `agents`, `terminals`, `spaces`, `panes`, `focused`, `run`, `hc`, `checking`, `openOverlay`, `closeOverlay`, `shared`, `setShared`, `layout`, `theme`, `settings`, `window`, `props`, `home`, `nextCommand`.
@@ -69,6 +70,10 @@ While you drag:
 
 - `overlay.close` without an id closes the top dialog or popup and leaves windows alone. The names in `herdr-app status` `overlays` are not ids.
 - Do not read `focused()` on every render. It also changes on every text selection. Read it only when `panes()` has no focused pane.
+- A mod cannot stop the first frame of the peek. Herdr opens it and draws it in one step, and `link_handlers` get web links and file paths, not terminal addresses. Hide the change: same place, same size, and close the peek only after the window is drawn. If you close it first, the window blinks and the agent is resized three times.
+- Do not give the floating window a `key`. Herdr would open it where it was last dropped, away from the peek.
+- `focused().agent` is the agent the sidebar marks. It is also set while a peek is open.
+- `setTimeout` never fires in a mod. Use `cx.sleep`.
 - Do not wait for the next render to learn that the peek closed. A covered window can draw late. Use a short `cx.sleep` loop.
 - Do not animate the `agent-window` bar. A redraw of any mod redraws the whole window.
 - Mods get no drag and drop events. A drag here is a press on one element and a release on another. A press that leaves its element (`on_hover(false)` while pressed) opens the overlay. The overlay then gets the release.
@@ -79,12 +84,12 @@ While you drag:
 - In `tab-drop`, keep `n.content?.mod === bar && out` guarded ahead of `n.content?.mod === bar`, returning inert `el` when `!terminal`, so lone-pane drags do not trigger `tabs-dnd.resume`.
 - `tabs-dnd` finishes moves from its render, so the move needs the tab bar on screen.
 - The app does not tell mods which pane its grip carries. The grip fallback moves the focused pane. A text selection released on the bar triggers it too. No highlight shows during a grip drag.
-- The names are fixed in the code: `bar: "tabs-dnd"` in `tabs-dnd` and `pane-dnd`, the commands `tabs-dnd.resume`, `tabs-dnd.back` and `tabs-dnd.forward`, the mod name `agent-window` in `float()`, the icon paths `mods/tabs-dnd/` and `mods/pane-dnd/`, and the shared key `tab-drop.move`. A rename must change all of them.
+- The names are fixed in the code: `bar: "tabs-dnd"` in `tabs-dnd` and `pane-dnd`, the commands `tabs-dnd.resume`, `tabs-dnd.back` and `tabs-dnd.forward`, the mod name `agent-window` in `float()`, the icon paths `mods/tabs-dnd/` and `mods/pane-dnd/`, and the shared keys `tab-drop.move` and `agent-window.open`. A rename must change all of them.
 - `tabs-dnd` and `pane-dnd` stay at 0.1.16. They miss later changes to the shipped `tabs` and `pane`.
 
 ## Done when
 
-- `herdr-app do terminal.peek --terminal <address>` ends with one floating window and no dialog. A second run adds no window.
+- `herdr-app do terminal.peek --terminal <address>` ends with one floating window and no dialog, and the terminal gets one resize at most. A second run adds no window.
 - After visits to three panes, `herdr-app do tabs-dnd.back` twice and `tabs-dnd.forward` once shows the second pane.
 - `herdr-app check` passes for `mods/tabs-dnd`, `mods/agent-window`, `mods/tab-drop` and `mods/pane-dnd`.
 - `herdr-app do layout.switch --name main-dnd` shows the window, and `herdr-app status` shows `errors: []`.

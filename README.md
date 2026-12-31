@@ -10,7 +10,7 @@ Mods for the [Herdr](https://herdr.dev) desktop app. Click a picture to read abo
 
 When an agent names another terminal, such as `t7` or `build-box/t7`, Cmd-click the address. That agent opens in a window over your tab, and you can read it and type in it there.
 
-[![Two floating windows over a tab. The agent under them named the addresses build-box/t1 and t6](navigator/docs/floating-windows.png)](navigator/docs/floating-windows.md)
+[![A floating window over a tab. The agent under it named the address t2, and t2 asks a question in the window](navigator/docs/floating-windows.png)](navigator/docs/floating-windows.md)
 
 ### Back and Forward
 

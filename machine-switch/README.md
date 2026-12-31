@@ -56,6 +56,8 @@ const off = shared("machines.hidden") ?? [];
 const list = agents().filter(a => !off.includes(a.address.split("/").slice(0, -1)[0]));
 ```
 
+[Tab Drag](../tab-drag/README.md) follows the same key. Its Back and Forward skip panes on a machine that is off, and **Go to** in its floating windows is dim for an agent there.
+
 With no `machines.hidden` value, nothing is hidden. The filter is safe in a mod that runs without Machine Switch.
 
 ## Keys that skip hidden machines

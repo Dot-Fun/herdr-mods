@@ -12,7 +12,12 @@ Put `tab-drag`, `tui-bridge`, `prefix-keys`, `machine-switch` or `agent-revive` 
 
 ## Tab Drag
 
-Drag a tab along the tab bar to put it in a new place. Drag a tab onto the pane area to split the shown tab with it. Drag a pane by its header up to the tab bar to give it its own tab. Drag a tab or pane header onto another space in the Spaces sidebar to move it there on the same machine. Cmd-click a terminal address such as `t7` to open that agent in a floating window you can type in, and use Back and Forward to go through the panes you looked at. It comes with a layout, `main-dnd`, which is Herdr's `main` layout with the new tab bar and pane headers.
+Drag a tab along the tab bar to put it in a new place. Drag a tab onto the pane area to split the shown tab with it. Drag a pane by its header up to the tab bar to give it its own tab. Drag a tab or pane header onto another space in the Spaces sidebar to move it there on the same machine. It comes with a layout, `main-dnd`, which is Herdr's `main` layout with the new tab bar and pane headers.
+
+It also has:
+
+- **Floating agent windows.** When an agent names another terminal, such as `t7` or `build-box/t7`, Cmd-click the address. That agent opens in a window over your tab, and you can read it and type in it there.
+- **Back and Forward.** Two arrows in the tab bar, and two keys, take you through the panes you looked at, as in a web browser.
 
 ![Tab Drag](tab-drag/preview.png)
 

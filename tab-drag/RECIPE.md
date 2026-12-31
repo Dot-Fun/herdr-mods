@@ -1,6 +1,6 @@
 # Tab Drag
 
-Herdr's `main` window with tabs and panes you can drag. A tab dragged along the bar moves to a new place. A tab dragged onto the pane area splits the shown tab with its terminal. A pane dragged up by its header to the tab bar gets a tab of its own. A tab or pane header dragged onto the Spaces sidebar moves to another space on the same machine.
+Herdr's `main` window with tabs and panes you can drag. A tab dragged along the bar moves to a new place. A tab dragged onto the pane area splits the shown tab with its terminal. A pane dragged up by its header to the tab bar gets a tab of its own. A tab or pane header dragged onto the Spaces sidebar moves to another space on the same machine. A Cmd-click on a terminal address opens that terminal in a floating window. Back and Forward arrows in the tab bar go through the panes you looked at.
 
 ![Tab Drag](preview.png)
 
@@ -9,11 +9,21 @@ Herdr's `main` window with tabs and panes you can drag. A tab dragged along the 
 The window is Herdr's `main` layout at app version 0.1.16, with two blocks changed:
 
 - **Sidebar**, 268px (min 44, max 480, `chrome` background, not resizable): `workspace-chrome` 46px, then `spaces` and `agents` (weight 1 each, min 90), then `workspace-chrome` with `props: { footer: true }` 69px.
-- **Tab bar**, 42px, `window_drag: true`, mod `tabs-dnd`. It looks the same as Herdr's `tabs`: tabs 29px high, 10px side padding, 7px gap, 7px corners, 12.8px text, names at most 170px wide. The active tab has a `border` outline on `raised`. A `+`, then Files and Changes buttons, sit on the right.
+- **Tab bar**, 42px, `window_drag: true`, mod `tabs-dnd`. It looks the same as Herdr's `tabs`, with two arrows added at the left: tabs 29px high, 10px side padding, 7px gap, 7px corners, 12.8px text, names at most 170px wide. The active tab has a `border` outline on `raised`. A `+`, then Files and Changes buttons, sit on the right.
+- **Back and Forward arrows**, before the first tab: 26px buttons, 6px corners, a 16px chevron in `muted`, `hover` fill and `foreground` on hover, `selected` fill while pressed. The tooltip is `Back to <space> / <tab>` or `Forward to <space> / <tab>`. With nowhere to go, the arrow is `dim` at 35% opacity with no tooltip and no hover. The opacity changes over 140ms.
 - **Work body**, a row with 8px padding and 8px gap: the active tab, and a hidden 368px panel (min 280, max 900) that stacks `files` and `changes`.
 - **Pane frames**: `background` fill, 1px `border` outline, 1px `accent` outline on focus, 10px corners, 8px gap, `lone: true`. Each pane has a 30px header at the top, mod `pane-dnd`, `reveal: "always"`.
 - **Pane header**: 10px side padding, 8px gap, 12px text, a 1px `border` line under it. From left: the program icon (14px), the name (medium weight, at most 260px), the folder in `dim` with the home folder shown as `~`, and the status. On hover, four 14px buttons: split right, split down, zoom (or unzoom) and close.
 - **Status bar**, 28px, `workspace-status`.
+
+A **floating window** is 50% of the window wide and 60% high. The first opens at 25% from the left and 15% from the top, and each new one 30px lower and further right, back to the start after five. Its title bar is 38px, `surface`, with a 1px `border` line under it, 10px side padding, 8px gap and 12.5px text. From left:
+
+- The agent's portrait from `pokemon-agents` (26px, 6px corners) if there is one, else the program icon (14px).
+- The name, semibold: the pane's name, or `<space> / <tab>`. For a helper without a pane, its terminal name.
+- The address in `dim`. For a helper, then ` · helper of <space> / <tab>`.
+- A 6px dot and a word in the status color: `working`, `needs you`, `finished` or `idle`.
+- **Go to**, or **Keep** without a pane: 24px high, `raised` fill. It is `dim` at 50% opacity for a machine in shared `machines.hidden`, and its tooltip says why.
+- A close button, 24px.
 
 While you drag:
 
@@ -43,13 +53,14 @@ While you drag:
 ## Built from
 
 - **Layout** `layouts/main-dnd.json`: Herdr's `main` 0.1.16 (`cloned_from: { name: "main", version: "0.1.16" }`). Root row, `titlebar: "none"`, `traffic_lights: [12, 16]`, `terminal_padding: [14, 12]`, `canvas` background, 1px `border` dividers. The `tabs` block has `content: { mod: "tabs-dnd" }`. The `main` block has `content: { tab: "active", pane: { header: { content: { mod: "pane-dnd" }, reveal: "always", height: 30, position: "top" }, ... } }`.
-- **`mods/tabs-dnd`**: a `mod.clone` of the shipped `tabs` at 0.1.16. `mod.json`: `place: "none"`, `title: "Tabs"`, `cloned_from: { name: "tabs", version: "0.1.16" }`. Added: `drag()`, `step()` (including `hc label` adoption + `tab.rename` on space drops, guarded by `checking()`), the reorder fade and line, the bar's mouse-up for the grip, and a `nextCommand()` loop that takes `resume`. Window icons `win-close.svg`, `win-max.svg`, `win-min.svg`, `win-restore.svg` (Windows only).
+- **`mods/tabs-dnd`**: a `mod.clone` of the shipped `tabs` at 0.1.16. `mod.json`: `place: "none"`, `title: "Tabs"`, `cloned_from: { name: "tabs", version: "0.1.16" }`. Added: `drag()`, `step()` (including `hc label` adoption + `tab.rename` on space drops, guarded by `checking()`), the reorder fade and line, the bar's mouse-up for the grip, the arrows, `go()`, `canShow()`, `watchPeek()` and `float()`, the history in `nav.js`, and a `nextCommand()` loop that takes `resume`, `back` and `forward`. Window icons `win-close.svg`, `win-max.svg`, `win-min.svg`, `win-restore.svg` (Windows only).
 - **`mods/pane-dnd`**: a `mod.clone` of the shipped `pane` at 0.1.16. `mod.json`: `place: "none"`, `title: "Pane header"`, `cloned_from: { name: "pane", version: "0.1.16" }`. Added: `drag()` (passing `movers` and `tabName` for both split and lone panes) and the header's mouse-down and mouse-up. Icons `close.svg`, `split-right.svg`, `split-down.svg`, `zoom.svg`, `unzoom.svg`.
 - **`mods/agent-window`**: new, with `keepSpace` from the shipped `peek`. `mod.json`: `place: "none"`, `title: "Agent window"`. Props: `terminal`, and `overlay` from the app. Reads `agents()`, and the longer `terminals()`, `panes()` and `spaces()` only for a terminal that is not an agent with a pane. Optional: shared `pokemon-agents` and `pokemon-agents.portraits`.
 - **`mods/tab-drop`**: new. `mod.json`: `place: "none"`, `title: "Tab drop zones"`. Props: `bar` (the tab bar's mod name), `terminal`, `target`, `movers`, `tabName`, and `out`. Matches the spaces sidebar via `isSpacesBlock` (`id === "spaces"`, `mod === "spaces"`, or `mod === "spaces-machines"`) and renders a scrollable `"Move to space"` target list. Sets its height to `window.viewport_size().height / settings().zoom`.
-- **herdr functions**: `spaces`, `panes`, `focused`, `run`, `hc`, `checking`, `openOverlay`, `closeOverlay`, `shared`, `setShared`, `layout`, `theme`, `settings`, `window`, `props`, `home`, `nextCommand`.
-- **Commands**: `tab.move`, `tab.select`, `tab.rename`, `tab.close`, `terminal.park`, `terminal.keep`, `pane.swap`, `pane.focus`, `pane.split`, `pane.zoom`, `pane.close`, and the panel commands `layout.select`, `layout.show`, `layout.hide`.
-- **Shipped art and mods used**: `mods/pane/close.svg`, `mods/workspace-chrome/spinner.svg`, `mods/files/file.svg`, `mods/changes/changes.svg`, and the `menu` and `new-menu` overlays.
+- **Keys** `keys.json`: `cmd-ctrl-left` runs `tabs-dnd.back` and `cmd-ctrl-right` runs `tabs-dnd.forward`. Add them to the `global` section of the person's own `keys.json`. Do not replace the file.
+- **herdr functions**: `agents`, `terminals`, `spaces`, `panes`, `focused`, `run`, `hc`, `checking`, `openOverlay`, `closeOverlay`, `shared`, `setShared`, `layout`, `theme`, `settings`, `window`, `props`, `home`, `nextCommand`.
+- **Commands**: `tab.move`, `tab.select`, `tab.rename`, `tab.close`, `terminal.park`, `terminal.keep`, `pane.swap`, `pane.focus`, `pane.split`, `pane.zoom`, `pane.close`, `space.select`, `overlay.close`, and the panel commands `layout.select`, `layout.show`, `layout.hide`.
+- **Shipped art and mods used**: `mods/pane/close.svg`, `mods/workspace-chrome/chevron-left.svg`, `mods/workspace-chrome/chevron-right.svg`, `mods/workspace-chrome/spinner.svg`, `mods/files/file.svg`, `mods/changes/changes.svg`, and the `menu` and `new-menu` overlays.
 - Reads no files, uses no network; runs `hc label` only when dropping onto another space.
 
 ## Watch out
@@ -66,7 +77,7 @@ While you drag:
 - In `tab-drop`, keep `n.content?.mod === bar && out` guarded ahead of `n.content?.mod === bar`, returning inert `el` when `!terminal`, so lone-pane drags do not trigger `tabs-dnd.resume`.
 - `tabs-dnd` finishes moves from its render, so the move needs the tab bar on screen.
 - The app does not tell mods which pane its grip carries. The grip fallback moves the focused pane. A text selection released on the bar triggers it too. No highlight shows during a grip drag.
-- The names are fixed in the code: `bar: "tabs-dnd"` in `tabs-dnd` and `pane-dnd`, the command `tabs-dnd.resume`, the icon paths `mods/tabs-dnd/` and `mods/pane-dnd/`, and the shared key `tab-drop.move`. A rename must change all of them.
+- The names are fixed in the code: `bar: "tabs-dnd"` in `tabs-dnd` and `pane-dnd`, the commands `tabs-dnd.resume`, `tabs-dnd.back` and `tabs-dnd.forward`, the mod name `agent-window` in `float()`, the icon paths `mods/tabs-dnd/` and `mods/pane-dnd/`, and the shared key `tab-drop.move`. A rename must change all of them.
 - `tabs-dnd` and `pane-dnd` stay at 0.1.16. They miss later changes to the shipped `tabs` and `pane`.
 
 ## Done when

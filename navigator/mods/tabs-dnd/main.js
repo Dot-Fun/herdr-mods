@@ -1,7 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, focused, nextCommand, hc, checking } from "herdr";
+import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, focused, nextCommand, hc, checking } from "herdr";
 import { Trail } from "./nav.js";
+import { first, front, show } from "./windows.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -39,11 +40,14 @@ export default class Tabs extends View {
         if (command === "resume") { this.pressed = this.dragged; cx.notify(); }
         else if (command === "back") this.go(-1);
         else if (command === "forward") this.go(1);
+        // Cmd+W and Cmd+M: the front floating window, else what Herdr has on these keys.
+        else if (command === "close") { const w = front(); w ? closeOverlay(w.overlay) : run("pane.close"); }
+        else if (command === "minimize") { const w = front(); w ? show({ ...w, old: w.overlay, small: true }) : run("window.minimize"); }
       }
     });
     this.trail = new Trail();
     this.floating = null; // the terminal with the keyboard outside the panes
-    if (!checking()) setShared("agent-window.open", {}); // no window outlives the app or this layout
+    if (!checking()) { setShared("agent-window.open", {}); setShared("agent-window.want", null); } // no window outlives the app or this layout
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
@@ -175,34 +179,24 @@ export default class Tabs extends View {
     this.floating = terminal;
     // A layout can show a terminal in a block of its own: a click in it is no peek.
     if (!terminal || checking() || JSON.stringify(layout()).includes(`"terminal":${JSON.stringify(terminal)}`)) return;
-    const old = shared("agent-window.open")?.[terminal];
-    if (!old) return this.float(terminal);
+    const was = shared("agent-window.open")?.[terminal];
+    if (!was) return show({ terminal, frame: first(terminal), peek: true });
     // Its window is open: a click in that window, or a second peek. Close the dialog. If the focus then
     // moves, it was a peek: open the window again, in front of the others.
     cx.spawn(async (cx) => {
       run("overlay.close");
       for (let i = 0; i < 5; i++) {
         await cx.sleep(i && 4);
-        if (focused()?.terminal !== terminal || focused().pane) return this.float(terminal, old);
+        if (focused()?.terminal !== terminal || focused().pane) return show({ terminal, frame: was.frame, old: was.overlay, back: was.back, peek: true });
       }
     });
   }
 
-  // As large as the peek, and in its place. No key: with one, Herdr opens it where you last dropped it.
-  float(terminal, old) {
-    const { width: w, height: h } = globalThis.window.viewport_size(), zoom = settings().zoom;
-    // Beside other open windows, it sits a little lower and to the right, so none hides another.
-    const shift = (Object.keys(shared("agent-window.open") ?? {}).filter(t => t !== terminal).length % 3) * 30;
-    openOverlay({ kind: "window", width: Math.round(w * 0.8 / zoom), height: Math.round(h * 0.8 / zoom),
-      at: { x: Math.round(w * 0.1) + shift, y: Math.round(h * 0.1) + shift },
-      layout: { type: "column", children: [
-        { type: "block", size: { px: 38 }, content: { mod: "agent-window", props: { terminal, old } } },
-        { type: "block", content: { terminal } },
-      ] } });
-  }
-
   render(cx) {
     this.step();
+    // agent-window asks for a window at another size: resized, zoomed, minimized or opened again.
+    const want = shared("agent-window.want");
+    if (want && !checking()) { setShared("agent-window.want", null); show(want); }
     const ps = panes();
     const here = ps.find(p => p.focused)?.pane ?? null;
     this.watchPeek(here, cx);

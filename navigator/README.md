@@ -3,7 +3,7 @@
 Move tabs and panes, open agents over your tab, and go back and forward in the [Herdr](https://herdr.dev) desktop app. It is a tab bar and pane headers with three features:
 
 - [Drag tabs and panes](docs/drag.md): put a tab or a pane somewhere else with the pointer.
-- [Floating agent windows](docs/floating-windows.md): Cmd-click an address such as `t7` to open that agent over your tab.
+- [Floating agent windows](docs/floating-windows.md): Cmd-click an address such as `t7` to open that agent over your tab, in a window you can resize, zoom and minimize as on a Mac.
 - [Back and Forward](docs/back-and-forward.md): go through the panes you looked at.
 
 ![The server tab dragged over the right half of the pane area. The right half lights up, and the sidebar lists the spaces it can move to](preview.png)
@@ -12,7 +12,7 @@ The entry has a layout and four mods:
 
 - `layouts/main-dnd.json`: Herdr's own `main` layout (app version 0.1.16) with the tab bar set to `tabs-dnd` and the pane headers set to `pane-dnd`.
 - `mods/tabs-dnd`: a copy of Herdr's `tabs` mod with tab drag, Back and Forward, and floating windows added.
-- `mods/agent-window`: the title bar of a floating window.
+- `mods/agent-window`: the title bar and edges of a floating window.
 - `mods/pane-dnd`: a copy of Herdr's `pane` header mod with header drag added.
 - `mods/tab-drop`: the drop zones that cover the window while you drag.
 
@@ -33,9 +33,9 @@ To add it by hand:
 3. Copy the layout: `cp herdr-mods/navigator/layouts/main-dnd.json ~/.config/herdr-app/layouts/`.
 4. Check each mod: `herdr-app check ~/.config/herdr-app/mods/tabs-dnd`, then the same for `agent-window`, `tab-drop` and `pane-dnd`.
 5. Show the layout: `herdr-app do layout.switch --name main-dnd`.
-6. For the Back and Forward keys, add the two lines in this entry's `keys.json` to the `global` section of `~/.config/herdr-app/keys.json`. Do not replace the whole file.
+6. Add the four lines in this entry's `keys.json` to the `global` section of `~/.config/herdr-app/keys.json`, in place of the `cmd-w` and `cmd-m` lines there. They are for Back and Forward, and to close and minimize a floating window. Do not replace the whole file.
 
-`ctrl-shift-l` switches back to your old layout. To remove the entry, delete the layout file, the four mod folders and the two keys.
+`ctrl-shift-l` switches back to your old layout. To remove the entry, delete the layout file, the four mod folders and the two Back and Forward keys, and set `cmd-w` back to `pane.close` and `cmd-m` to `window.minimize`.
 
 ### Update from `tab-drag`
 

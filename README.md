@@ -8,9 +8,9 @@ Mods for the [Herdr](https://herdr.dev) desktop app. Click a picture to read abo
 
 ### Floating agent windows
 
-When an agent names another terminal, such as `t7` or `build-box/t7`, Cmd-click the address. That agent opens in a window over your tab, and you can read it and type in it there.
+When an agent names another terminal, such as `t7` or `build-box/t7`, Cmd-click the address. That agent opens in a window over your tab, and you can read it and type in it there. Resize, zoom, minimize and close it as you do any window on a Mac.
 
-[![A floating window over a tab. The agent under it named the address t2, and t2 asks a question in the window](navigator/docs/floating-windows.png)](navigator/docs/floating-windows.md)
+[![A floating window over a tab. The agent under it named the address t2, and t2 asks a question in the window. Another window is minimized in the status bar](navigator/docs/floating-windows.png)](navigator/docs/floating-windows.md)
 
 ### Back and Forward
 

@@ -11,7 +11,7 @@
   demo_window.py shot <file.png>          save the picture, unless a terminal or title names you or this computer
   demo_window.py down                     stop and delete all of it
 """
-import getpass, json, os, plistlib, shutil, signal, socket, subprocess, sys, time
+import getpass, json, os, plistlib, shutil, signal, socket, stat, subprocess, sys, time
 
 # Short, because a Unix socket path has a limit of about 100 characters. /private/tmp is the real path
 # of /tmp, which Herdr needs to show the home folder as ~.
@@ -40,6 +40,15 @@ def run(*cmd, env=DEMO, check=True, timeout=30):
     if check and p.returncode:
         sys.exit(f"{' '.join(cmd[:4])}: {(p.stderr or p.stdout).strip()}")
     return p.stdout
+
+
+def made_by_me():
+    """Every account can write in /private/tmp, and programs in this folder run: trust it only if this account made it."""
+    try:
+        root, mark = os.lstat(ROOT), os.lstat(MARK)
+    except OSError:
+        return False
+    return stat.S_ISDIR(root.st_mode) and not root.st_mode & 0o022 and root.st_uid == mark.st_uid == os.getuid()
 
 
 def make_home(home):
@@ -165,8 +174,8 @@ def shot(path):
 def down():
     if not os.path.exists(ROOT):
         return
-    if not os.path.isfile(MARK):
-        sys.exit(f"{ROOT} was not made by this script: look at it and remove it by hand")
+    if not made_by_me():
+        sys.exit(f"{ROOT} was not made by this script and account: look at it and remove it by hand")
     for pid in app_pids():
         os.kill(pid, signal.SIGTERM)
     machines = f"{ROOT}/m"
@@ -187,7 +196,7 @@ def main(argv):
     commands = {"up": (up, 1), "agent": (agent, 2), "helper": (helper, 4), "shot": (shot, 1), "down": (down, 0)}
     name, args = (argv[0], argv[1:]) if argv else ("", [])
     if name in ("app", "hc"):
-        if not os.path.isfile(MARK):
+        if not made_by_me():
             sys.exit("no demo window: run `up <entry>` first")
         code = subprocess.run(["herdr-app" if name == "app" else "hc", *args], env=DEMO, cwd=DEMO["HOME"]).returncode
         if name == "app" and args[:1] == ["do"]:
@@ -195,7 +204,7 @@ def main(argv):
         sys.exit(code)
     if name not in commands or (len(args) < 1 if name == "up" else len(args) != commands[name][1]):
         sys.exit(__doc__)
-    if name in ("helper", "shot") and not os.path.isfile(MARK):
+    if name in ("helper", "shot") and not made_by_me():
         sys.exit("no demo window: run `up <entry>` first")
     result = commands[name][0](*args)
     if name == "agent":

@@ -25,6 +25,22 @@ class DemoWindow(unittest.TestCase):
                 d.down()
             self.assertTrue(os.path.isdir(root))
 
+    def test_only_a_private_folder_of_this_account_is_trusted(self):
+        with tempfile.TemporaryDirectory() as top:
+            root, link = f"{top}/demo", f"{top}/link"
+            os.mkdir(root, 0o700)
+            open(f"{root}/.herdr-demo", "w").close()
+            os.symlink(root, link)
+            with mock.patch.multiple(d, ROOT=root, MARK=f"{root}/.herdr-demo"):
+                self.assertTrue(d.made_by_me())
+                with mock.patch.object(os, "getuid", return_value=os.getuid() + 1):
+                    self.assertFalse(d.made_by_me())
+                os.chmod(root, 0o777)
+                self.assertFalse(d.made_by_me())
+                os.chmod(root, 0o700)
+            with mock.patch.multiple(d, ROOT=link, MARK=f"{link}/.herdr-demo"):
+                self.assertFalse(d.made_by_me())
+
     def test_agent_reports_its_state_and_shows_its_text(self):
         with tempfile.NamedTemporaryFile("w") as f:
             f.write("\\033[32mhi\\033[0m it's 100% done")
@@ -38,7 +54,7 @@ class DemoWindow(unittest.TestCase):
             d.agent("busy", __file__)
 
     def test_commands_need_a_demo_window(self):
-        with mock.patch.object(d, "MARK", "/nowhere"), contextlib.redirect_stderr(io.StringIO()):
+        with mock.patch.multiple(d, ROOT="/nowhere", MARK="/nowhere/mark"), contextlib.redirect_stderr(io.StringIO()):
             for args in (["app", "status"], ["hc", "ls"], ["shot", "x.png"]):
                 with self.assertRaises(SystemExit):
                     d.main(args)

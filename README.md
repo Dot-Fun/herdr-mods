@@ -44,7 +44,7 @@ A switch on each machine's row in the Spaces sidebar. Switch a machine off and i
 
 ## Agent Revive
 
-Agents that start again after a reboot. The desktop app gives a terminal lost to a reboot an empty shell. This mod saves the command that resumes each Claude Code, Codex and Antigravity agent, and types it into the shell that comes back. macOS only.
+Take a machine down, bring it back, and find every agent where you left it. One button asks each agent on a machine to tidy up, and a light for each turns green when it is ready. After a restart or a power cut, each Claude Code, Codex and Antigravity agent resumes its own session and goes on. macOS and Linux.
 
 ![Agent Revive](agent-revive/preview.png)
 

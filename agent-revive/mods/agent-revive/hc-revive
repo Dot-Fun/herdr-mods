@@ -1,111 +1,591 @@
-#!/bin/zsh
-# Resume agents in Herdr desktop (herdr-core) terminals after a reboot. The core only gives a lost terminal a shell.
-# hc-revive save            write the snapshot: each local agent terminal and the command that resumes it
-# hc-revive restore [file]  type the resume command into each saved terminal that is back at its shell
-# hc-revive tick            for the mod's timer: restore once after a reboot, then save
-set -u
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-state=${HC_REVIVE_STATE:-~/.local/state/hc-revive}
-snap=$state/snapshot.json
-pending=$state/pending.json
-mkdir -p $state
-boot() { sysctl -n kern.boottime | sed -E 's/^\{ sec = ([0-9]+).*/\1/'; }
-uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+#!/usr/bin/env python3
+"""Bring Herdr agents back after a restart, and get a machine ready for one.
 
-# One local live kept terminal per line: address, root pid.
-terminals() {
-  hc ls --json | jq -r '.terminals[] | select(.state == "live" and (.address | contains("/") | not)) | .address' | while read -r t; do hc get $t --json; done |
-    jq -r 'select(.state == "live" and .keep) | [.address, .pid] | @tsv'
-}
+  hc-revive drain           ask every agent on this machine to tidy up before maintenance
+  hc-revive ready "<note>"  an agent says it is safe to restart
+  hc-revive back            an agent says it is online again
+  hc-revive cancel          call the maintenance off and tell the agents
+  hc-revive status          who is ready, who is back
+  hc-revive tick            for the timer: revive after a restart, else save what changed
+  hc-revive install         put the tool in ~/.local/bin, and on Linux enable its user timer
+"""
+import contextlib, fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 
-# One line (address, folder, resume command) for each terminal that runs a known agent.
-# One ps and one lsof do the work.
-agents() {
-  local t pid tty comm kind val f tab=$'\t'
-  typeset -A root tty_of addr_of cwd_of entry
-  local -a others
-  terminals | while IFS=$'\t' read -r t pid; do root[$t]=$pid; done
-  (( $#root )) || return 0
-  # One ps for everything: each ps call costs a third of a second here, however few processes it names.
-  ps -axo pid=,tty=,comm= | while read -r pid tty comm; do
-    [[ $tty == '??' ]] && continue
-    tty_of[$pid]=$tty
-    [[ ${comm:t} == (codex|agy)* ]] && others+=($pid)
-  done
-  for t pid in ${(kv)root}; do [[ -n ${tty_of[$pid]:-} ]] && addr_of[${tty_of[$pid]}]=$t; done
-  (( $#addr_of )) || return 0
-  # Codex holds its rollout files open, and agy its conversation folder. The open rollouts are often
-  # sub-agent threads; session_id in the first line names the root.
-  (( $#others )) && lsof -a -p ${(j:,:)others} -d cwd,0-9999 -Fpfn 2>/dev/null | awk '
-    /^p/ { pid = substr($0, 2) } /^f/ { fd = substr($0, 2) }
-    /^n/ { n = substr($0, 2)
-      if (fd == "cwd") print pid "\tcwd\t" n
-      else if (n ~ /\/rollout-.*\.jsonl$/) print pid "\tcodex\t" n
-      else if (match(n, /antigravity-cli\/brain\/[0-9a-f-]+/)) print pid "\tagy\t" substr(n, RSTART + 22, RLENGTH - 22) }' |
-  while IFS=$'\t' read -r pid kind val; do
-    t=${addr_of[${tty_of[$pid]}]:-}
-    [[ -n $t ]] || continue
-    [[ $kind == cwd ]] && { cwd_of[$pid]=$val; continue; }
-    [[ -n ${entry[$t]:-} ]] && continue
-    [[ $kind == codex ]] && entry[$t]=$(head -1 $val | jq -r '[.payload.cwd, "codex resume \(.payload.session_id)"] | @tsv')
-    [[ $kind == agy ]] && entry[$t]="${cwd_of[$pid]}${tab}agy --conversation $val"
-  done
-  # Claude writes one file per live process, and wins over a codex or agy that it started.
-  local -a files=(~/.claude/sessions/*.json(N))
-  (( $#files )) && jq -r '[input_filename, .cwd, "claude --resume \(.sessionId)"] | @tsv' $files |
-  while IFS=$'\t' read -r f val kind; do
-    t=${addr_of[${tty_of[${f:t:r}]:-none}]:-}
-    [[ -n $t ]] && entry[$t]="$val$tab$kind"
-  done
-  for t in ${(k)entry}; do [[ -n ${entry[$t]} ]] && print -r -- "$t$tab${entry[$t]}"; done
-}
+HOME = os.path.expanduser("~")
+LINUX = sys.platform.startswith("linux")
+STATE = os.environ.get("HC_REVIVE_STATE") or HOME + "/.local/state/hc-revive"
+SNAP, RUN = STATE + "/snapshot.json", STATE + "/run.json"
+ME = os.path.abspath(__file__)
+BIN = HOME + "/.local/bin/hc-revive"
+HOST = os.uname().nodename.split(".")[0].lower()
+os.environ["PATH"] = ":".join([HOME + "/.local/bin", os.environ.get("PATH", ""), "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"])
 
-save() {
-  local out=$state/.snapshot.$$
-  local entries=$(agents)
-  # An empty list right after a reboot must not replace the snapshot that restore still needs.
-  [[ -n $entries ]] || { echo "no agent terminals found; snapshot left as it was"; return 0; }
-  [[ -f $snap ]] || echo '{"terminals": []}' > $snap
-  # A shutdown stops the agents one by one, so an agent that is gone stays saved for 5 minutes.
-  jq -Rs --argjson boot $(boot) --argjson now $(date +%s) --slurpfile old $snap '
-    [split("\n")[] | select(length > 0) | split("\t") | {address: .[0], cwd: .[1], cmd: .[2], seen: $now}] as $new
-    | {boot: $boot, terminals: ($new + [$old[0].terminals[]
-        | select((.seen // 0) > $now - 300 and (.address as $a | $new | all(.address != $a)))])}' <<<$entries > $out && mv $out $snap
-  jq -r '.terminals[] | [.address, .cmd, .cwd] | @tsv' $snap
-}
+GRACE = 300  # a shutdown stops agents one by one, so one that is gone stays saved this long
+FULL = 600  # look at every terminal again this often, even when nothing seems to change
+SLOTS = 4  # agents that start at the same time on a cold machine
+SHELLS = ("sh", "bash", "zsh", "fish", "nu", "dash")
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+# Flags that carry over to the resumed agent. Everything else, the first prompt above all, does not.
+VALUE = {"claude": ("--agent", "--model", "--effort", "--permission-mode", "--teammate-mode", "--settings"),
+         "codex": ("--model", "-m", "--sandbox"), "agy": ("--model",)}
+SWITCH = {"claude": ("--chrome", "--dangerously-skip-permissions"),
+          "codex": ("--no-daemon", "--dangerously-bypass-approvals-and-sandbox"), "agy": ("--dangerously-skip-permissions",)}
 
-# Prints the entries it could not revive yet (still pending), as JSON lines.
-restore() {
-  local file=${1:-$snap}
-  jq -c '.terminals[]' $file | while read -r e; do
-    t=$(jq -r .address <<<$e)
-    info=$(hc get $t --json 2>/dev/null)
-    if [[ $(jq -r '.state == "live" and (.foreground == null or .foreground.pid == .pid)' <<<$info 2>/dev/null) == true ]]; then
-      hc send $t "$(jq -r '"cd \(.cwd | @sh) && \(.cmd)"' <<<$e)" >/dev/null && { echo "revived $t" >&2; sleep 0.1; continue; }
-    fi
-    [[ $(jq -r '.state // "gone"' <<<$info 2>/dev/null) == live ]] && echo "skip $t: busy" >&2 || echo "skip $t: not live" >&2
-    echo $e
-  done
-}
 
-case "${1:-}" in
-save) save ;;
-restore) restore ${2:-} >/dev/null ;;
-tick)
-  hc server status --json >/dev/null 2>&1 || exit 0
-  # Every Herdr window runs this mod: one tick at a time, and one save a minute between them.
-  find $state/lock -maxdepth 0 -mmin +5 -exec rmdir {} \; 2>/dev/null
-  mkdir $state/lock 2>/dev/null || exit 0
-  trap 'rmdir $state/lock' EXIT
-  now=$(boot)
-  [[ -f $snap && ! -f $pending && $(jq .boot $snap) == $now && $(( $(date +%s) - $(stat -f %m $snap) )) -lt 105 ]] && exit 0
-  [[ -f $snap && ! -f $pending && $(jq .boot $snap) != $now ]] && jq '. + {tries: 0}' $snap > $pending
-  if [[ -f $pending ]]; then
-    tries=$(jq .tries $pending)
-    left=$(restore $pending | jq -s --argjson n $((tries + 1)) '{tries: $n, terminals: .}')
-    # A terminal the core recovers late gets another try; one the user reused stays skipped.
-    if [[ $(jq '.terminals | length' <<<$left) == 0 || $tries -ge 9 ]]; then rm $pending; else echo $left > $pending; exit 0; fi
-  fi
-  save >/dev/null ;;
-*) sed -n 3,5p $0; exit 2 ;;
-esac
+def sh(*cmd, timeout=30):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return -1, "", str(e)
+
+
+def hc(*args, **kw):
+    code, out, _ = sh("hc", *args, "--json", **kw)
+    try:
+        return json.loads(out) if code == 0 else None
+    except ValueError:
+        return None
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def store(path, data):
+    tmp = "%s.%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def lock(name, wait):
+    """A kernel lock: it goes away with the process. Yields False when it is taken and wait runs out."""
+    with open("%s/%s.lock" % (STATE, name), "w") as f:
+        end = time.time() + wait
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= end:
+                    yield False
+                    return
+                time.sleep(0.1)
+        yield True
+
+
+@contextlib.contextmanager
+def run_file():
+    """Read, change and write run.json. Agents write to it too, so nobody holds it for longer than that."""
+    with lock("run", 20) as ok:
+        if not ok:
+            sys.exit("hc-revive: run.json is locked")
+        run = load(RUN) or {}
+        before = json.dumps(run)
+        yield run
+        if run and run.get("kind"):
+            left = [a for a in run["agents"].values() if a["state"] not in DONE]
+            if left:
+                run.pop("done", None)
+            else:
+                run.setdefault("done", int(time.time()))
+        if json.dumps(run) != before:
+            store(RUN, run)
+
+
+DONE = ("ready", "back", "gone")
+
+
+# --- what runs now ---------------------------------------------------------------------------
+
+def epoch():
+    """What must stay the same for terminals to live on: this boot, and the core's holder processes."""
+    server = hc("server", "status")
+    if not server:
+        return None
+    if LINUX:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+    else:
+        boot = sh("sysctl", "-n", "kern.bootsessionuuid")[1].strip()
+    return {"boot": boot, "holders": sorted(h["instance"] for h in server.get("holders") or [])}
+
+
+def lost(old, new):
+    if old["boot"] != new["boot"]:
+        return True
+    return bool(old["holders"]) and not set(old["holders"]) & set(new["holders"])
+
+
+def carry(agent, argv):
+    """The flags of argv that the resumed agent needs too."""
+    out, i = [], 0
+    while i < len(argv):
+        flag, eq, _ = argv[i].partition("=")
+        if flag in VALUE[agent]:
+            pair = [argv[i]] if eq else argv[i:i + 2]
+            if pair[0] not in out:
+                out += pair
+            i += len(pair)
+            continue
+        if argv[i] in SWITCH[agent] and argv[i] not in out:
+            out.append(argv[i])
+        i += 1
+    return out
+
+
+def folder(session, *options):
+    """The folder a Claude session resumes from. Its transcript folder is named after it."""
+    names = {os.path.basename(os.path.dirname(p)) for p in glob.glob("%s/.claude/projects/*/%s.jsonl" % (HOME, session))}
+    options = [o for o in options if o]
+    return next((o for o in options if re.sub(r"[^A-Za-z0-9]", "-", o) in names), options[0] if options else HOME)
+
+
+def open_files(pids):
+    if LINUX:
+        for pid in pids:
+            for fd in glob.glob("/proc/%s/fd/*" % pid):
+                with contextlib.suppress(OSError):
+                    yield pid, os.readlink(fd)
+    elif pids:
+        pid = None
+        for line in sh("lsof", "-a", "-p", ",".join(pids), "-d", "0-9999", "-Fpn")[1].splitlines():
+            if line[0] == "p":
+                pid = line[1:]
+            elif line[0] == "n":
+                yield pid, line[1:]
+
+
+def claude_files():
+    found = {}
+    for path in glob.glob(HOME + "/.claude/sessions/*.json"):
+        s = load(path)
+        if s and re.fullmatch(UUID, s.get("sessionId") or ""):
+            found[str(s["pid"])] = s
+    return found
+
+
+def find(live, old, sessions):
+    """{address: entry} for each terminal that runs an agent."""
+    infos = {a: old[a] for a in live if a in old and not old[a].get("gone")}
+    missing = [a for a in live if a not in infos]
+    with ThreadPoolExecutor(6) as pool:
+        got = dict(zip(missing, pool.map(lambda a: hc("get", a) or {}, missing)))
+    root = {str(infos[a]["root"]): a for a in infos}
+    root.update({str(g["pid"]): a for a, g in got.items() if g.get("pid")})
+    procs, tty_of = {}, {}
+    for line in sh("ps", "-axo", "pid=,pgid=,tpgid=,tty=,comm=")[1].splitlines():
+        pid, pgid, front, tty, comm = line.split(None, 4)
+        procs[pid] = (pgid == front, tty, os.path.basename(comm))
+        if pid in root and tty not in ("?", "??"):
+            tty_of[tty] = root[pid]
+    seen = {}
+
+    def add(pid, agent, session, cwds, title):
+        front, tty, _ = procs[pid]
+        addr = tty_of.get(tty)
+        if addr and (addr not in seen or (front and not seen[addr]["front"])):
+            seen[addr] = dict(agent=agent, session=session, cwds=cwds, title=title, pid=pid, front=front)
+
+    # Claude writes one file per live process. A process ID can be reused, so its terminal must match too.
+    for pid, s in sorted(sessions.items(), key=lambda kv: kv[1].get("startedAt", 0)):
+        if pid in procs:
+            add(pid, "claude", s["sessionId"], [s.get("cwd")], s.get("name"))
+    others = [p for p, (_, tty, comm) in procs.items() if comm.startswith(("codex", "agy")) and tty in tty_of and tty_of[tty] not in seen]
+    for pid, path in open_files(others):
+        if re.search(r"/rollout-[^/]*\.jsonl$", path):
+            with contextlib.suppress(OSError, ValueError, KeyError):
+                with open(path, encoding="utf-8") as f:
+                    meta = json.loads(f.readline())["payload"]
+                add(pid, "codex", meta["session_id"], [meta.get("cwd")], None)  # session_id is the root, id can be a sub-agent
+        else:
+            m = re.search(r"antigravity-cli/brain/(%s)" % UUID, path)
+            if m:
+                add(pid, "agy", m.group(1), [], None)
+
+    entries = {}
+    for addr, s in seen.items():
+        was = infos.get(addr)
+        if was and was["session"] == s["session"] and was["agent_pid"] == s["pid"]:
+            entries[addr] = dict(was, title=s["title"] or was["title"])
+            continue
+        g = got.get(addr) or hc("get", addr) or {}
+        if g.get("state") != "live":
+            continue
+        front = g.get("foreground") or {}
+        path = None
+        if LINUX:  # the core's own PATH after a boot can miss node, so keep the one that worked
+            with contextlib.suppress(OSError):
+                with open("/proc/%s/environ" % s["pid"], "rb") as f:
+                    path = dict(v.split(b"=", 1) for v in f.read().split(b"\0") if b"=" in v).get(b"PATH", b"").decode() or None
+        cwds = s["cwds"] + [front.get("cwd"), g.get("cwd")]
+        entries[addr] = dict(
+            agent=s["agent"], session=s["session"], agent_pid=s["pid"], root=g["pid"], path=path,
+            cwd=folder(s["session"], *cwds) if s["agent"] == "claude" else next((c for c in cwds if c), HOME),
+            flags=carry(s["agent"], front.get("argv") or []),
+            title=s["title"] or g.get("name") or g.get("title") or addr, where=(g.get("labels") or {}).get("where"))
+        if not g.get("keep"):  # only a kept terminal comes back after a restart
+            hc("keep", addr)
+    return entries
+
+
+def save(now_epoch, force=False):
+    snap = load(SNAP) or {}
+    old = snap.get("agents", {}) if snap.get("version") == 3 else {}
+    listing = hc("ls")
+    if listing is None:
+        return snap
+    live = {t["address"]: t for t in listing["terminals"] if "/" not in t["address"] and t["state"] == "live"}
+    sessions = claude_files()
+    # The whole scan is skipped while this stays the same. Codex and agy name no session, so their turn count stands in.
+    mark = [sorted([p, s["sessionId"], s.get("name")] for p, s in sessions.items()),
+            sorted([a, t.get("agent"), None if t.get("agent") == "claude-code" else t.get("turn")] for a, t in live.items())]
+    mark = json.loads(json.dumps(mark))
+    now = int(time.time())
+    stale = now - snap.get("full", 0) > FULL
+    if not force and not stale and snap.get("mark") == mark and not any(a.get("gone") for a in old.values()):
+        return snap
+    new = find(live, {} if stale or force else old, sessions)
+    for addr, entry in old.items():
+        if addr not in new and now - entry.setdefault("gone", now) < GRACE:
+            new[addr] = entry
+    snap = dict(version=3, epoch=now_epoch, full=now if stale or force else snap["full"], mark=mark, agents=new)
+    store(SNAP, snap)
+    return snap
+
+
+# --- maintenance -----------------------------------------------------------------------------
+
+def shown(entry):
+    return {k: entry.get(k) for k in ("title", "where", "agent", "session")}
+
+
+def ask(snap):
+    """Tell each agent that has not heard yet. A blocked agent waits for a person, so it is tried again later."""
+    run = load(RUN)
+    here = {a: e for a, e in snap["agents"].items() if not e.get("gone")}
+    todo = [a for a in here if run["agents"].get(a, {}).get("state") in (None, "blocked")]
+    text = ("[hc-revive] %s goes down for maintenance soon. Please tidy up now and start nothing new. "
+            "Finish or stop the step you are on, leave no half-written file and no half-done push or merge, and stop what you run in the background on %s. "
+            "Do not commit work you would not normally commit. Then run this, with one line on where you are and what comes next:\n"
+            "%s ready \"<where you are, what comes next>\"\n"
+            "After that, wait. This session resumes by itself after the restart, and a message tells you to go on.") % (HOST, HOST, ME)
+    own = os.environ.get("HC_TERMINAL_ID")
+
+    def tell(addr):
+        if addr == own:
+            return addr, "asked", None
+        code, _, err = sh("hc", "send", addr, text, timeout=90)
+        return addr, {0: "asked", 9: "blocked"}.get(code, "failed"), err.strip()[-200:] if code else None
+
+    with ThreadPoolExecutor(6) as pool:
+        for addr, state, err in pool.map(tell, todo):
+            with run_file() as run:
+                was = run["agents"].get(addr, {})
+                if run.get("kind") == "drain" and was.get("state") not in ("ready",):
+                    run["agents"][addr] = dict(shown(here[addr]), state=state, note=err)
+    with run_file() as run:
+        for addr, a in run.get("agents", {}).items():
+            if run["kind"] == "drain" and addr not in here:
+                a["state"] = "gone"
+
+
+def drain():
+    with lock("tick", 60) as ok:
+        if not ok:
+            sys.exit("hc-revive: agents are still coming back from the last restart. See: hc-revive status")
+        now = epoch() or sys.exit("hc-revive: Herdr Core does not answer")
+        snap = save(now, force=True)
+        with run_file() as run:
+            if run.get("kind") != "drain":
+                run.clear()
+                run.update(kind="drain", host=HOST, at=int(time.time()), agents={})
+        ask(snap)
+    status()
+
+
+def cancel():
+    with run_file() as run:
+        was = json.loads(json.dumps(run))
+        run.clear()
+        run["host"] = HOST
+    if was.get("kind") == "drain":
+        told = [a for a, e in was["agents"].items() if e["state"] in ("asked", "ready")]
+        text = "[hc-revive] The maintenance of %s is off. Go on with what you were doing." % HOST
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(lambda a: sh("hc", "send", a, text, timeout=90), told))
+    print("cancelled")
+
+
+def report(state, kind, note):
+    addr = os.environ.get("HC_TERMINAL_ID") or sys.exit("hc-revive: run this inside a Herdr terminal")
+    with run_file() as run:
+        if run.get("kind") != kind:
+            sys.exit("hc-revive: nothing to report, %s is not %s" % (HOST, "preparing for maintenance" if kind == "drain" else "coming back from a restart"))
+        a = run["agents"].setdefault(addr, {"title": addr})
+        a.update(state=state, note=note or None)
+        done = sum(x["state"] in DONE for x in run["agents"].values())
+        total = len(run["agents"])
+    print("Noted: %d of %d %s." % (done, total, state) + (" Wait here now. You get a message after the restart." if state == "ready" else ""))
+
+
+# --- after a restart ---------------------------------------------------------------------------
+
+def begin(snap, now_epoch):
+    """Turn the snapshot into a list of agents to bring back."""
+    with run_file() as run:
+        if run.get("kind") == "revive" and run.get("epoch") == now_epoch:
+            return
+        notes = {a: e.get("note") for a, e in run.get("agents", {}).items() if e["state"] == "ready"} if run.get("kind") == "drain" else {}
+        planned = run.get("kind") == "drain"
+        left = {a: e["entry"] for a, e in run.get("agents", {}).items() if e["state"] in ("lost", "starting")}
+        left.update(snap["agents"])
+        now = int(time.time())
+        run.clear()
+        run.update(kind="revive", host=HOST, at=now, planned=planned, epoch=now_epoch, agents={
+            a: dict(shown(e), state="lost", since=now, note=notes.get(a), entry=e) for a, e in left.items()})
+
+
+def command(addr, a, planned):
+    e = a["entry"]
+    text = ("[hc-revive] %s restarted (%s). This is your own session, resumed in the same terminal, %s. "
+            "Commands, servers, watchers and subagents that you ran there are gone. Files on disk are as you left them.\n"
+            "1. Run this first, so that your user can see you are online: %s back\n"
+            "2. If you were in the middle of work, check what was cut off (a half-written file, a commit, a push, a stopped job), repair it, and continue where you left off.\n"
+            "3. Agents you had in Herdr terminals on %s are being resumed in the same way, under the same addresses. Look at `hc ls` before you start a replacement.\n"
+            "4. If your work was finished, or you were waiting for a person, only do step 1 and wait.") % (
+        HOST, "planned maintenance" if planned else "not planned: a power cut, a crash or a reboot", addr, ME, HOST)
+    if a.get("note"):
+        text += "\nYour own note from before the restart: " + a["note"]
+    launcher = shutil.which("rungood-" + e["agent"]) or e["agent"]
+    if e["agent"] == "claude":
+        argv = [launcher] + e["flags"] + ["--resume", e["session"], text]
+    elif e["agent"] == "codex":
+        argv = [launcher] + e["flags"] + ["resume", e["session"], text]
+    else:
+        argv = [launcher] + e["flags"] + ["--conversation", e["session"], "--prompt-interactive", text]
+    lines = ["#!/bin/sh", "cd %s || exit 1" % shlex.quote(e["cwd"])]
+    if e.get("path"):
+        lines.append("export PATH=" + shlex.quote(e["path"]))
+    if os.environ.get("HC_REVIVE_STATE"):
+        lines.append("export HC_REVIVE_STATE=" + shlex.quote(STATE))
+    os.makedirs(STATE + "/go", exist_ok=True)
+    path = "%s/go/%s" % (STATE, addr)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines + ["exec " + " ".join(map(shlex.quote, argv))]) + "\n")
+    os.chmod(path, 0o700)
+    return shlex.quote(path)
+
+
+def trust(addr, cwd):
+    """Answer Claude's folder question. The agent worked in this folder before the restart, so it was trusted then.
+    "No, exit" is preselected: press enter only when the marker is seen on the yes line."""
+    for _ in range(4):
+        screen = sh("hc", "read", "--lines", "0", addr)[1]
+        flat = "".join(screen.split()) + "/"  # a long path wraps
+        named = any("".join(p.split()) in flat for p in (cwd, os.path.realpath(cwd), cwd.replace(HOME, "~", 1)))
+        if "trust this folder" not in screen.lower() or not named:
+            return
+        picked = [l for l in screen.splitlines() if l.strip().startswith("❯")]
+        if picked and "yes" in picked[-1].lower():
+            sh("hc", "keys", addr, "enter")
+            return
+        sh("hc", "keys", addr, "down")
+        time.sleep(0.4)
+
+
+def step(addr, a, starting, planned):
+    """Move one agent on. Returns the changes to its row."""
+    age = time.time() - a["since"]
+    info = hc("get", addr) or {}
+    front, status = info.get("foreground") or {}, info.get("status") or {}
+    argv = front.get("argv") or info.get("argv") or [""]
+    idle = front.get("pid") in (None, info.get("pid")) and os.path.basename(argv[0]).lstrip("-") in SHELLS
+    up = a["entry"]["session"] in " ".join(argv) and not idle
+    if a["state"] == "lost":
+        if up:  # newer cores can resume an agent by themselves
+            return {"state": "starting", "since": int(time.time())}
+        if info.get("state") == "live" and idle:
+            if starting >= SLOTS:
+                return {}
+            if not os.path.isdir(a["entry"]["cwd"]):
+                return {"state": "failed", "note": "its folder is gone: " + a["entry"]["cwd"]}
+            with run_file() as run:  # on disk before the send, so that a crash can never send twice
+                run["agents"][addr].update(state="starting", since=int(time.time()))
+            code, _, err = sh("hc", "send", addr, command(addr, a, planned), timeout=90)
+            return {"state": "failed", "note": err.strip()[-200:]} if code else {}
+        if age > 60 and (not info or a["entry"].get("gone")):  # someone closed it before the restart
+            return {"state": "gone"}
+        if age > 600:
+            return {"state": "failed", "note": "another program runs in its terminal" if info.get("state") == "live" else "its terminal did not come back"}
+        return {}
+    if status.get("state") == "blocked":
+        if "trust" in (status.get("msg") or "").lower():
+            trust(addr, a["entry"]["cwd"])
+            return {}
+        return {"state": "blocked", "note": status.get("msg")}
+    if status.get("state") == "working":
+        return {"state": "told"}
+    if idle and age > 20:
+        return {"state": "failed", "note": "it ended at once. Try: %s/go/%s" % (STATE, addr)}
+    return {"state": "failed", "note": "it did not start to work"} if age > 240 else {}
+
+
+def revive():
+    end = time.time() + 480
+    while time.time() < end:
+        run = load(RUN) or {}
+        if run.get("kind") != "revive":
+            return
+        todo = {a: e for a, e in run["agents"].items() if e["state"] in ("lost", "starting", "blocked")}
+        if not any(e["state"] != "blocked" for e in todo.values()):
+            end = 0  # what is left waits for a person: one look a tick is enough
+        starting = sum(e["state"] == "starting" for e in todo.values())
+        for addr, a in todo.items():
+            change = step(addr, a, starting, run["planned"])
+            with run_file() as now:
+                row = now.get("agents", {}).get(addr)
+                if row and row["state"] in ("lost", "starting", "blocked"):  # it may have reported back by now
+                    starting += row["state"] == "starting" and a["state"] == "lost"
+                    row.update(change)
+        if end:
+            time.sleep(2)
+
+
+def tick(force=False):
+    stamp = STATE + "/tick.stamp"
+    with lock("tick", 0) as ok:
+        # On macOS every Herdr window runs this. One check for all of them is enough.
+        if not force and ok and os.path.exists(stamp) and 0 <= time.time() - os.path.getmtime(stamp) < 100:
+            return
+        now = ok and epoch()
+        if not now:
+            return
+        snap = load(SNAP)
+        if snap and snap.get("version") == 3 and lost(snap["epoch"], now):
+            begin(snap, now)
+            store(SNAP, dict(version=3, epoch=now, full=0, mark=None, agents={}))
+        if (load(RUN) or {}).get("kind") == "revive":
+            revive()
+        snap = save(now, force)
+        if snap["epoch"] != now:  # a new holder joined; not a loss
+            store(SNAP, dict(snap, epoch=now))
+        if (load(RUN) or {}).get("kind") == "drain":
+            ask(snap)
+        with open(stamp, "w"):
+            os.utime(stamp)
+
+
+def status():
+    run, snap = load(RUN) or {}, load(SNAP) or {}
+    if not run.get("kind"):
+        print("%s: %d agents saved" % (HOST, len(snap.get("agents", {}))))
+        for addr, e in snap.get("agents", {}).items():
+            print("  %-6s %-6s %s  %s" % (addr, e["agent"], e["session"], e["title"]))
+        return
+    rows = run["agents"]
+    done = sum(a["state"] in DONE for a in rows.values())
+    word = "ready" if run["kind"] == "drain" else "back"
+    print("%s: %d of %d %s%s" % (HOST, done, len(rows), word, ". Safe to restart." if run["kind"] == "drain" and run.get("done") else ""))
+    for addr, a in sorted(rows.items(), key=lambda kv: kv[1]["state"] in DONE):
+        print("  %-6s %-9s %s%s" % (addr, a["state"], a.get("title"), "  (%s)" % a["note"] if a.get("note") else ""))
+
+
+# --- Linux set-up ------------------------------------------------------------------------------
+
+CORE = """[Unit]
+Description=Herdr Core Server
+After=network-online.target
+
+[Service]
+Type=simple
+# A herdr-app client can start herdr-core outside systemd. Wait for that server
+# to exit instead of crash-looping Restart=always, then take over.
+ExecStart=/bin/sh -c 'while %h/.local/bin/herdr-core server status >/dev/null 2>&1; do sleep 15; done; exec %h/.local/bin/herdr-core serve'
+Restart=always
+RestartSec=3
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+
+[Install]
+WantedBy=default.target
+"""
+SERVICE = """[Unit]
+Description=Bring Herdr agents back after a restart, and save the ones that run
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/hc-revive tick
+TimeoutStartSec=600
+Nice=10
+"""
+TIMER = """[Unit]
+Description=Check the Herdr agents every two minutes
+
+[Timer]
+OnStartupSec=30
+OnUnitInactiveSec=120
+AccuracySec=15
+
+[Install]
+WantedBy=timers.target
+"""
+
+
+def install():
+    if ME != BIN:
+        os.makedirs(os.path.dirname(BIN), exist_ok=True)
+        new = "%s.%d" % (BIN, os.getpid())
+        shutil.copyfile(ME, new)
+        os.chmod(new, 0o755)
+        os.replace(new, BIN)
+    if not LINUX:  # the Herdr mod runs the timer
+        return print("installed on " + HOST)
+    units = HOME + "/.config/systemd/user"
+    os.makedirs(units, exist_ok=True)
+    for name, text in (("herdr-core.service", CORE), ("hc-revive.service", SERVICE), ("hc-revive.timer", TIMER)):
+        if name != "herdr-core.service" or not os.path.exists(units + "/" + name):
+            with open(units + "/" + name, "w") as f:
+                f.write(text)
+    user = ("systemctl", "--user")
+    sh(*user, "daemon-reload")
+    if os.path.exists(units + "/herdr-boot-recover.service"):  # it guessed sessions by folder, and guessed wrong
+        sh(*user, "disable", "herdr-boot-recover.service")
+    for args in (("enable", "herdr-core.service"), ("enable", "--now", "hc-revive.timer")):
+        code, _, err = sh(*user, *args)
+        if code:
+            sys.exit("hc-revive: systemctl %s: %s" % (" ".join(args), err.strip()))
+    if "yes" not in sh("loginctl", "show-user", str(os.getuid()), "-p", "Linger")[1]:
+        print("warning: user services start only at login. Run: loginctl enable-linger")
+    print("installed on " + HOST)
+
+
+def main():
+    os.umask(0o077)
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    cmd, note = (sys.argv[1:2] or [""])[0], " ".join(sys.argv[2:])[:300]
+    if cmd == "ready":
+        report("ready", "drain", note)
+    elif cmd == "back":
+        report("back", "revive", note)
+    elif cmd == "tick":
+        tick()
+    elif cmd == "save":
+        tick(force=True)
+        status()
+    elif cmd in ("drain", "cancel", "status", "install"):
+        globals()[cmd]()
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

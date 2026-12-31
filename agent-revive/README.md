@@ -1,32 +1,51 @@
 # Agent Revive
 
-Agents that start again after a reboot, for the [Herdr](https://herdr.dev) desktop app. The herdr terminal app (the TUI) resumes its agents after a restart. The desktop app does not: after a reboot, each terminal comes back as an empty shell. This mod saves the command that resumes each agent, and types it into the shell that comes back.
+Take a machine down, bring it back, and find every agent where you left it. For [Herdr](https://herdr.dev), on macOS and Linux.
 
-![Agent Revive: the count of saved agents in the status bar](preview.png)
+![Agent Revive: one light for each agent, green when it is ready](preview.png)
 
-The mod shows one line of text, for example `↻ 23 agents saved`. After a reboot the line reads `resuming 23 agents…` until each agent is back.
+After a reboot, a power cut or a crash, Herdr gives each terminal an empty shell. Agent Revive puts each agent back in its own terminal, in its own session, answers Claude's "Trust this folder?" question, and tells the agent that the machine restarted and that it should go on.
 
-It resumes Claude Code (`claude --resume <id>`), Codex (`codex resume <id>`) and Antigravity (`agy --conversation <id>`). It works on macOS, for the terminals on this computer.
+Before a planned restart, one button asks every agent on a machine to tidy up. Each agent has a light. It turns green when that agent says it is ready. When all are green, the machine is safe to take down. After the restart the lights turn green again as the agents report back.
 
-The entry has one mod, `mods/agent-revive`: a small view, `main.js`, and a zsh script, `hc-revive`, that does the work.
+It resumes Claude Code, Codex and Antigravity, also the ones that other agents started in the background.
 
-**Before you add it:** the mod runs `zsh`, and the script runs `hc` (herdr-core), `ps`, `lsof`, `jq` and `sysctl`. The script reads `~/.claude/sessions/` and the first line of open Codex session files to find session IDs. It writes two files in `~/.local/state/hc-revive/`. It types into terminals with `hc send`. It does not use the network.
+## Use it
+
+Click the line at the right end of the status bar, for example `↻ 23 agents saved`. The panel lists your machines.
+
+1. Press **Prepare to restart** on a machine. Every agent there gets a message.
+2. Wait for **All clear. Safe to restart.** Agents that hold it up are listed by name. Click one to go to it.
+3. Restart the machine. The agents come back by themselves, four at a time.
+
+**Call it off** tells the agents to go on.
+
+The same from a terminal on that machine:
+
+```sh
+hc-revive drain     # ask every agent to tidy up
+hc-revive status    # who is ready, who is back
+hc-revive cancel    # call it off
+```
+
+If a machine goes down without a warning, there is nothing to do. The agents come back in the same way.
 
 ## Add it
 
-Ask your Herdr agent:
+**Before you add it:** the mod runs `hc-revive`, a Python 3 script without other dependencies. It runs `hc`, `ps`, and on macOS `lsof` and `sysctl`. It reads `~/.claude/sessions/`, the names of the folders in `~/.claude/projects/`, and the first line of open Codex session files. It writes to `~/.local/state/hc-revive/` and copies itself to `~/.local/bin/hc-revive`. It types into terminals with `hc send`, turns on `hc keep` for agent terminals, and presses keys only at Claude's trust question. It uses no network except Herdr's own connections to your machines.
+
+On the Mac with the Herdr app, ask your Herdr agent:
 
 ```text
 Read ~/.config/herdr-app/AGENTS.md, then add this mod: herdr.dev/mods/Dot-Fun/herdr-mods/agent-revive
 ```
 
-To add it by hand:
+Or by hand:
 
-1. Install `jq` if you do not have it: `brew install jq`.
-2. Clone the repository: `git clone https://github.com/Dot-Fun/herdr-mods.git`.
-3. Copy the mod: `cp -R herdr-mods/agent-revive/mods/agent-revive ~/.config/herdr-app/mods/`.
-4. Herdr's own layouts are read-only. If you use one, clone it first: `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`.
-5. In your layout file, put the mod in a block. The mod only runs while a layout shows it. This example puts it at the right end of the status bar. Replace the `status` block with this row:
+1. `git clone https://github.com/Dot-Fun/herdr-mods.git`
+2. `cp -R herdr-mods/agent-revive/mods/agent-revive ~/.config/herdr-app/mods/`. If you use more than one app folder (`HERDR_APP_HOME`), copy it to each.
+3. Herdr's own layouts are read-only. If you use one, clone it first: `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`.
+4. Put the mod in a block of your layout. It only runs while a layout shows it. For example, replace the `status` block with this row:
 
    ```json
    { "id": "status-row", "type": "row", "size": { "px": 28 }, "resizable": false,
@@ -35,36 +54,29 @@ To add it by hand:
        { "id": "agent-revive", "type": "block", "content": { "mod": "agent-revive" }, "size": { "px": 190 } } ] }
    ```
 
-6. Check the mod: `herdr-app check ~/.config/herdr-app/mods/agent-revive`.
+5. Add Herdr to your login items, so that it opens after a restart.
 
-## Use it
-
-There is nothing to do. Once a minute the mod saves the agents that run now. A save costs less than one second of processor time. After a reboot, open Herdr, or add Herdr to your login items so that it opens by itself. Within about a minute, each saved terminal that is back at its shell gets its resume command.
-
-Click the text to save at once, for example right before a reboot.
-
-To run it by hand:
+On each Linux machine, for each user that runs agents:
 
 ```sh
-~/.config/herdr-app/mods/agent-revive/hc-revive save      # save now and print the list
-~/.config/herdr-app/mods/agent-revive/hc-revive restore   # resume each saved agent that is back at its shell
+scp hc-revive my-server: && ssh my-server 'python3 hc-revive install && rm hc-revive'
 ```
 
-## What it does and does not resume
+This enables a user timer, and `herdr-core.service` if there is none. The user needs `loginctl enable-linger`. The machine then shows in the panel.
 
-- An agent resumes at its last saved message. An agent that was in the middle of a turn does not continue the turn by itself.
-- An agent in a folder that Claude Code does not trust for good, such as the home folder, stops at the trust question. Answer it once.
-- A terminal that runs something else when the restore comes is left alone. The mod never types into a program.
-- An agent you quit leaves the saved list after 5 minutes. The wait is there because a shutdown stops the agents one by one, and those must stay saved. An agent you quit less than 5 minutes before a reboot resumes too.
-- A power cut can lose the agents started in the last minute.
-- Programs that are not agents, such as a `tail` or a dev server, are not restarted.
-- Terminals on other machines are not saved. Those machines do not reboot with this one.
+## What it costs
 
-## Known limits
+There is no background process. A check runs every two minutes and takes about 0.1 seconds. It looks through the processes only when a terminal, a session or a turn changed, or every ten minutes. The panel reads other machines only while it is open, or while one of them is under way.
 
-- macOS only. The script uses `sysctl kern.boottime`, `lsof` and BSD `stat`.
-- The agent's own shell command must work in a login shell. The mod types `claude`, `codex` or `agy`, so a shell function or alias with your usual flags applies.
-- Prime Agent and other agents are not resumed.
+## Good to know
+
+- An agent that starts less than two minutes before a power cut can be missed.
+- An agent you quit less than five minutes before a restart comes back too.
+- A session is never guessed. It comes from the process that ran in that terminal.
+- An agent whose folder was deleted, or that does not start, shows in red with the reason. The command to try is in `~/.local/state/hc-revive/go/<terminal>`.
+- Programs that are not agents, such as a dev server, do not come back. The message tells each agent to check what it had running.
+- Closing one agent with `kill -9` does not bring it back. Only the loss of the machine or of Herdr Core does.
+- Each agent that comes back runs one short turn, to report and to look at its work.
 
 ## License
 

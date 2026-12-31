@@ -1,66 +1,55 @@
 # Agent Revive
 
-One line of text in the status bar that counts the agents saved for a restart. Behind it, a script saves how to resume each local agent, and after a reboot types that command into each terminal that came back as a shell.
+One line in the status bar that counts the saved agents, and a panel that takes a machine through a restart: ask every agent to tidy up, see who is ready, see who came back.
 
 ![Agent Revive](preview.png)
 
 ## What you see
 
-A block 28px high and 190px wide at the right end of the status bar: `chrome` background, 1px `border` line on top, 14px side padding, text right-aligned at 11.8px.
+**The line**, 28px high and 190px wide at the right end of the status bar: `chrome` background, 1px `border` on top, 14px side padding, right-aligned, 11.8px.
 
-- `↻ 23 agents saved` in `dim`: the number of agents in the snapshot.
-- `↻ no agents saved` in `dim`: there is no snapshot yet.
-- `↻ resuming 5 agents…` in `working`: a restore after a reboot still has that many terminals to do.
-- Hover turns the text `foreground` and shows the tooltip `Agents that resume by themselves after a reboot. Click to save now.`
+- `↻ 23 agents saved` in `dim` at rest.
+- `studio: 15/22 ready` or `studio: 15/22 back` in `working` while a run is under way.
+- `● studio: safe to restart` or `● studio: all 22 back` in `ansi2` (green) when it is done.
+
+**The panel**, a 460 by 440 window titled `Restart a machine`. One section for each machine: its name (13.5px, semibold), a status line (12px), and one button, `Prepare to restart` or `Call it off`. Under it, one 10px ring for each agent. `ansi2` with a filled centre: reported. `working`, empty: not yet. `blocked`, empty: needs you. Agents that need you are listed by name with the reason. A click on the machine's name lists all.
 
 ## How it behaves
 
-- **At start and every 60 seconds** the view runs `hc-revive tick`, then reads the two state files to refresh its text.
-- **A click on the text** runs `hc-revive save`.
-- **`save`** lists the live, kept terminals of this computer (`hc ls --json`, `hc get`). One `ps -axo pid=,tty=,comm=` call gives the tty of each terminal's root process and the processes on it. One `lsof` call for all `codex` and `agy` processes gives their open files. For each terminal, it looks for an agent on the tty:
-  - Claude Code: a file `~/.claude/sessions/<pid>.json` whose process is on the tty. The command is `claude --resume <sessionId>` and the folder is the file's `cwd`.
-  - Codex: a `codex` process on the tty that holds a `rollout-*.jsonl` file open. The first line of the file gives `payload.session_id` and `payload.cwd`. The command is `codex resume <session_id>`.
-  - Antigravity: an `agy` process on the tty that holds `antigravity-cli/brain/<id>` open. The command is `agy --conversation <id>`, in the process's working folder.
-  It writes `~/.local/state/hc-revive/snapshot.json`: `{boot, terminals: [{address, cwd, cmd, seen}]}`. `boot` is the boot time in seconds and `seen` is the time of the last save that found the agent. A terminal that was in the last snapshot and has no agent now stays in the snapshot until its `seen` is 5 minutes old.
-- **`restore [file]`** goes through the saved terminals. For a terminal that is live and whose foreground process is its own root shell, it runs `hc send <address> "cd <cwd> && <cmd>"` and waits 100 ms. It leaves every other terminal alone and reports it.
-- **`tick`**:
-  1. Stops when the core does not answer `hc server status`.
-  2. Takes a lock folder, so that several windows do not run it at the same time.
-  3. Stops when the snapshot is from this boot and less than 45 seconds old.
-  4. When the snapshot's `boot` is not this boot, copies it to `pending.json` with `tries: 0`.
-  5. When `pending.json` exists, restores from it and keeps only the terminals not yet resumed. It deletes the file when none are left or after 10 tries. While the file exists, it does not save.
-  6. Saves.
+- The centre of a light fades in over 400 ms. Nothing moves at rest.
+- When the last light turns green there is one notification and the `done` sound, once for all windows.
+- A machine that is down keeps its lights and says `Down. 22 agents come back with it.`
+- An agent that got the message and stopped without a report shows `stopped, no answer` after a minute.
+- A click on an agent goes to it. The panel opens again after an app restart.
 
 ## Built from
 
-- **`mods/agent-revive/main.js`**: a `View` with `init`, `tick(command, cx)` and `render`. `mod.json` is `{"place": "none"}`.
-- **`mods/agent-revive/hc-revive`**: a zsh script with `save`, `restore` and `tick`. `HC_REVIVE_STATE` overrides the state folder, for tests.
-- **Layout**: the `status` block sits in a row with an `agent-revive` block of 190px.
-- **herdr functions**: `exec`, `appHome`, `home`, `readTextFile`, `theme`, `checking`.
-- **Programs**: `zsh`, `hc`, `jq`, `ps`, `lsof`, `sysctl`, `stat`, `find`.
+- **`hc-revive`** (Python 3, standard library): all the work, the same file on every machine. State in `~/.local/state/hc-revive/`:
+  - `snapshot.json`: `{version, epoch: {boot, holders}, agents: {address: {agent, session, cwd, flags, path, title, …}}}`.
+  - `run.json`: the maintenance (`kind: "drain"`) or the revive (`kind: "revive"`) under way, with a state for each agent: `asked`, `ready`, or `lost`, `starting`, `told`, `back`, and `blocked`, `failed`, `gone`. `done` is set when all are `ready`, `back` or `gone`.
+- **`tick`**: compares the boot ID and the core's holder processes with the snapshot. When they changed, the snapshot becomes a revive. Otherwise it saves.
+- **A revive** writes one script for each agent to `go/<terminal>` and types its path into the terminal's shell. The script goes to the folder, restores the `PATH` (Linux), and starts the agent with its old flags, its session ID and the message as first prompt.
+- **`ready` and `back`**: the agents run these. They change their own row in `run.json`, found through `HC_TERMINAL_ID`.
+- **`main.js`**: one `View` for both. With `props().overlay` it is the panel. It only reads the two JSON files, with `readTextFile(path, { on })`.
+- **Timer**: the line runs `tick` every two minutes on macOS. On Linux a systemd user timer does.
 
 ## Watch out
 
-- herdr-core never runs a lost terminal's command again. It gives the terminal a shell at the same address, so the address is the key between save and restore.
-- Read session IDs from the running processes, not from agent hooks. Agents that started before the mod was added must be saved too.
-- The open Codex rollout files are often sub-agent threads. `payload.session_id` names the root session. `payload.id` does not.
-- A Claude session resumes only from its own folder. Type `cd <cwd> &&` before the command.
-- Compare the foreground process ID with the terminal's root process ID before any `hc send`. A send into a running agent would become a prompt.
-- A shutdown stops the agents one by one while the mod can still run. Without the 5 minute rule, a save in that moment drops the agents that are already gone, and they never resume.
-- On macOS each `ps` call costs about a third of a second, however few processes it names. Call `ps` once for a save, not once for each terminal. The same goes for `lsof` and `jq`.
-- Right after a reboot the terminals are shells, so a save would find no agents. Do the boot check before the save, and never replace a snapshot with an empty one.
-- The core can bring a terminal back a little late. Keep the terminals that were not ready in `pending.json` and try again on the next ticks.
-- `sysctl -n kern.boottime` prints `{ sec = …, usec = … }`. Match `sec` at the start of the line, or the pattern takes `usec`.
-- Every Herdr window runs its own copy of the mod. Without the lock and the 45 second rule, two windows could type the same command twice.
-- Do not start the script from `init` during `herdr-app check`. Test `checking()` first.
-- A view only runs while a layout shows its block. `"place": "none"` alone never starts it.
+- `hc keep` decides what comes back. A terminal without it, such as an agent started with `hc run --bg`, ends as `stopped_by_restart`. With it, the address, the name and the parent stay the same.
+- Never choose a session by folder and file time. Agents that share a folder get each other's sessions.
+- A Claude session resumes only from the folder that its transcript folder is named after. The agent may have moved since.
+- "No, exit" is preselected at the trust question. Read the screen, and press enter only when the marker is on the yes line.
+- After a boot, the core's `PATH` can miss `node`. Save the one that worked.
+- Write the state to disk before `hc send`, so that a crash cannot send twice.
+- Agents write `run.json` while a revive runs. Hold its lock only for one read and write.
+- Every Herdr window runs the mod, and each app folder has its own copy. Update all of them together.
+- On macOS, one `ps` or `lsof` call costs the same for one process as for fifty.
+- `transition` does not support `background`, and `herdr-app check` does not tell. Fade a child's `opacity`.
+- `kern.boottime` moves when the clock is set. `kern.bootsessionuuid` does not.
 
 ## Done when
 
-- `herdr-app check mods/agent-revive` passes and `herdr-app status` shows `errors: []`.
-- `hc-revive save` prints one line for each local agent terminal, and a Codex ID is a root session.
-- A kept terminal that runs Claude, killed with `kill -9` on its root process, comes back as a shell. `hc-revive restore` then resumes the same session, and a second restore reports the terminal as busy.
-- With two entries added to the snapshot by hand, one with `seen` 100 seconds old and one 400 seconds old, the next `save` keeps the first and drops the second.
-- `time hc-revive save` shows less than one second of processor time for 25 agents.
-- With `boot` in the snapshot changed to an old value, `tick` writes `pending.json`, types nothing into running agents, and saves again after the pending file is gone.
-- The status bar shows the count of saved agents.
+- `python3 test-hc-revive.py` and `herdr-app check mods/agent-revive` pass.
+- In a separate `HC_SESSION`, with two agents in one folder and one background agent: `drain` ends with all `ready`. Kill the core and its holder with `kill -9`, start the core, and run `tick`. All report `back`, and each still knows a codeword you gave it before.
+- An agent in the home folder, where Claude always asks for trust, comes back without help.
+- `time hc-revive tick` stays near 0.1 seconds when nothing changed.

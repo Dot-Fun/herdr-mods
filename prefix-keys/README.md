@@ -2,9 +2,9 @@
 
 A tmux-style `ctrl-b` prefix for the [Herdr](https://herdr.dev) desktop app. Press `ctrl-b`, then one key. The key splits, moves, zooms or closes panes, switches tabs, sends a pane to another space, or opens a second window.
 
-![Prefix Keys: the prefix popup open over a split tab](preview.png)
+![Prefix Keys: the list that ctrl-b m opens, with the spaces a pane can move to](preview.png)
 
-The preview shows the small `prefix…` popup at the top of the window. It waits for the next key.
+The picture shows `ctrl-b m`: pick a space, press Enter, and the pane that had focus moves there. After `ctrl-b` alone, a small `prefix…` popup at the top of the window waits for the next key.
 
 The entry has:
 

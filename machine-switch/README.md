@@ -4,7 +4,7 @@ A switch on each machine's row in the Spaces sidebar of the [Herdr](https://herd
 
 ![Machine Switch: one machine off, two machines on](preview.png)
 
-The preview shows three example machines. `build-box` is off: its row is dim and the knob of its switch is grey and on the left. The knob of a machine that is on is green and on the right. `gpu-server` and `staging` are on.
+The machines in the picture are made up. `build-box` is off: its row is dim, its two spaces are gone from the list, and the knob of its switch is grey and on the left. `gpu-server` and `staging` are on: their knobs are green and on the right, and their spaces show. The Agents list still shows the agents on `build-box` (see Hide the machine's agents too).
 
 Use it when you have many machines and want to see only some of them. Nothing is disconnected. A machine that is off stays connected, and its terminals and agents keep running.
 
@@ -56,7 +56,7 @@ const off = shared("machines.hidden") ?? [];
 const list = agents().filter(a => !off.includes(a.address.split("/").slice(0, -1)[0]));
 ```
 
-[Tab Drag](../tab-drag/README.md) follows the same key. Its Back and Forward skip panes on a machine that is off, and **Go to** in its floating windows is dim for an agent there.
+[Navigator](../navigator/README.md) follows the same key. Its Back and Forward skip panes on a machine that is off, and **Go to** in its floating windows is dim for an agent there.
 
 With no `machines.hidden` value, nothing is hidden. The filter is safe in a mod that runs without Machine Switch.
 

@@ -1,61 +1,62 @@
 # Herdr Mods
 
-Five mods for the [Herdr](https://herdr.dev) desktop app. Each folder is one entry in the Herdr mod gallery, laid out like an app home. Each has its own `README.md`, a `RECIPE.md` for an agent that builds or adds it, and a `preview.png`.
+Mods for the [Herdr](https://herdr.dev) desktop app. Click a picture to read about the feature and how to add it.
 
-To add one, ask your Herdr agent:
+## Navigator
+
+> **Navigator used to be called `tab-drag`.** If you have `tab-drag`, [update to Navigator](navigator/README.md#update-from-tab-drag). It adds floating agent windows and Back and Forward.
+
+### Floating agent windows
+
+When an agent names another terminal, such as `t7` or `build-box/t7`, Cmd-click the address. That agent opens in a window over your tab, and you can read it and type in it there.
+
+[![Two floating windows over a tab. The agent under them named the addresses build-box/t1 and t6](navigator/docs/floating-windows.png)](navigator/docs/floating-windows.md)
+
+### Back and Forward
+
+Two arrows in the tab bar, and two keys, take you through the panes you looked at, as in a web browser.
+
+[![The tab bar with the Back and Forward arrows before the first tab](navigator/docs/back-and-forward.png)](navigator/docs/back-and-forward.md)
+
+### Drag tabs and panes
+
+Drag a tab or a pane to reorder it, split the shown tab with it, give it a tab of its own, or move it to another space.
+
+[![The server tab dragged over the right half of the pane area. The right half lights up, and the sidebar lists the spaces it can move to](navigator/preview.png)](navigator/docs/drag.md)
+
+## Prefix Keys
+
+A `ctrl-b` prefix, as in tmux. Press `ctrl-b`, then one key to split, move, zoom or close panes, switch tabs, open a second window, or send a pane to another space, as in the picture.
+
+[![The list that ctrl-b m opens, with the spaces a pane can move to](prefix-keys/preview.png)](prefix-keys/README.md)
+
+## Machine Switch
+
+A switch on each machine's row in the Spaces sidebar. Switch a machine off and its spaces fold away. Its agents keep running, and one click brings it back.
+
+[![A sidebar with one machine switched off and two on](machine-switch/preview.png)](machine-switch/README.md)
+
+## Agent Revive
+
+Restart a machine without losing its agents. One button asks every agent to tidy up, and a light for each turns green when it is ready. After the restart, or after a power cut, every agent comes back in its own terminal and goes on.
+
+[![A machine with its agents getting ready for a restart, one light for each](agent-revive/preview.png)](agent-revive/README.md)
+
+## TUI Bridge
+
+See and prompt the agents that still run in the herdr terminal app (the TUI), on this computer and on every machine saved in `herdr machine list`.
+
+[![Three agents on two machines, the screen of the selected one, and a prompt for it](tui-bridge/preview.png)](tui-bridge/README.md)
+
+## Add a mod
+
+Each folder is one entry in the Herdr mod gallery. Each entry works alone. To add one, ask your Herdr agent:
 
 ```text
 Read ~/.config/herdr-app/AGENTS.md, then add this mod: herdr.dev/mods/Dot-Fun/herdr-mods/<entry>
 ```
 
-Put `tab-drag`, `tui-bridge`, `prefix-keys`, `machine-switch` or `agent-revive` in place of `<entry>`. Each entry works alone.
-
-## Tab Drag
-
-Drag a tab along the tab bar to put it in a new place. Drag a tab onto the pane area to split the shown tab with it. Drag a pane by its header up to the tab bar to give it its own tab. Drag a tab or pane header onto another space in the Spaces sidebar to move it there on the same machine. It comes with a layout, `main-dnd`, which is Herdr's `main` layout with the new tab bar and pane headers.
-
-It also has:
-
-- **Floating agent windows.** When an agent names another terminal, such as `t7` or `build-box/t7`, Cmd-click the address. That agent opens in a window over your tab, and you can read it and type in it there.
-- **Back and Forward.** Two arrows in the tab bar, and two keys, take you through the panes you looked at, as in a web browser.
-
-![Two floating windows over a tab. The agent under them named the addresses build-box/t1 and t6](tab-drag/floating-windows.png)
-
-![Tab Drag](tab-drag/preview.png)
-
-[Read more](tab-drag/README.md)
-
-## TUI Bridge
-
-See and prompt the agents that still run in the herdr terminal app (the TUI), on this computer and on every machine saved in `herdr machine list`. Pick an agent to read its screen, and press Enter to send it a prompt.
-
-![TUI Bridge](tui-bridge/preview.png)
-
-[Read more](tui-bridge/README.md)
-
-## Prefix Keys
-
-A `ctrl-b` prefix, as in tmux. Press `ctrl-b`, then one key to split, move, zoom or close panes, switch tabs, send a pane to another space, or open a second window.
-
-![Prefix Keys](prefix-keys/preview.png)
-
-[Read more](prefix-keys/README.md)
-
-## Machine Switch
-
-A switch on each machine's row in the Spaces sidebar. Switch a machine off and its spaces fold away. The machine stays in the list, drawn dim, and one click brings it back. Drag a machine to change the order. Every Herdr window on the computer follows.
-
-![Machine Switch](machine-switch/preview.png)
-
-[Read more](machine-switch/README.md)
-
-## Agent Revive
-
-Take a machine down, bring it back, and find every agent where you left it. One button asks each agent on a machine to tidy up, and a light for each turns green when it is ready. After a restart or a power cut, each Claude Code, Codex and Antigravity agent resumes its own session and goes on. macOS and Linux.
-
-![Agent Revive](agent-revive/preview.png)
-
-[Read more](agent-revive/README.md)
+Put `navigator`, `prefix-keys`, `machine-switch`, `agent-revive` or `tui-bridge` in place of `<entry>`.
 
 ## License
 

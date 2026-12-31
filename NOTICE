@@ -7,7 +7,7 @@ License, Version 2.0. Their icons (win-close.svg, win-max.svg, win-min.svg,
 win-restore.svg, close.svg, split-right.svg, split-down.svg, zoom.svg,
 unzoom.svg) are copies of the shipped icons.
 
-The layout tab-drag/layouts/main-dnd.json is a modified copy of the main
+The layout navigator/layouts/main-dnd.json is a modified copy of the main
 layout that ships with Herdr 0.1.16.
 
 Changes:

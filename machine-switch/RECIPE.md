@@ -39,7 +39,7 @@ The sidebar looks the same as Herdr's `spaces` mod at app version 0.1.16, with t
 
 - Return early for a machine that is off, and add 1 to the running count of drawn children first. The list scrolls to the active space by child index.
 - Put `machines.hidden` names into the remote list. A hidden machine that the core forgot would have no row and no way back.
-- Other mods do not follow by themselves. `tabs-dnd` and `agent-window` from Tab Drag read `machines.hidden` for Back, Forward and Go to. A mod cannot change what `agents()` or `spaces()` return to other mods. An agents list must filter on `machines.hidden` itself: `a.address.split("/").slice(0, -1)[0]` is the agent's machine, `undefined` for this computer.
+- Other mods do not follow by themselves. `tabs-dnd` and `agent-window` from Navigator read `machines.hidden` for Back, Forward and Go to. A mod cannot change what `agents()` or `spaces()` return to other mods. An agents list must filter on `machines.hidden` itself: `a.address.split("/").slice(0, -1)[0]` is the agent's machine, `undefined` for this computer.
 - A popup is a poor fit for this control. It takes its size from its first draw, and a list that loads after that stays one line tall.
 - Write a synced file through a temporary file and `mv`. A window that reads a half-written file would get bad JSON.
 - A watch on the folder can fail, for example before the folder exists. Fall back to a wait, and also read the files on the 15 second machine refresh.

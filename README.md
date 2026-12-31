@@ -38,9 +38,17 @@ A switch on each machine's row in the Spaces sidebar. Switch a machine off and i
 
 ## Agent Revive
 
-Restart a machine without losing its agents. One button asks every agent to tidy up, and a light for each turns green when it is ready. After the restart, or after a power cut, every agent comes back in its own terminal and goes on.
+### Restart a machine
 
-[![A machine with its agents getting ready for a restart, one light for each](agent-revive/preview.png)](agent-revive/README.md)
+One button asks every agent on a machine to tidy up, and a light for each turns green when it is ready. When all are green, the machine is safe to take down.
+
+[![An agent that has just tidied up, beside the panel with a light for each agent on three machines](agent-revive/docs/restart-a-machine.png)](agent-revive/docs/restart-a-machine.md)
+
+### Resume after a restart
+
+After a reboot or a power cut, each Claude Code, Codex and Antigravity agent comes back in its own terminal and session, and is told to go on. macOS and Linux.
+
+[![An agent that is back after a restart and goes on from its own note, beside the panel with the lights of three machines](agent-revive/docs/resume-after-a-restart.png)](agent-revive/docs/resume-after-a-restart.md)
 
 ## TUI Bridge
 

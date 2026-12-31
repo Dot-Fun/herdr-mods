@@ -9,7 +9,7 @@ Each machine has one light for each agent. Green: the agent says it is ready. Ye
 ## Use it
 
 1. Click the line at the right end of the status bar, for example `↻ 23 agents saved`.
-2. Press **Prepare to restart** on a machine. Every agent there gets a message: finish or stop the step you are on, leave nothing half done, and report with one line on what comes next.
+2. Press **Prepare to restart** on a machine. Every agent there gets a message: finish or stop the step you are on, write down what you need to pick it up again and everything you have running, stop it, and report.
 3. Go to the agents in red. Click a name to open it.
 4. When the machine says **All clear. Safe to restart.**, restart it. A sound and a notice tell you too.
 
@@ -24,6 +24,10 @@ hc-revive drain     # ask every agent to tidy up
 hc-revive status    # who is ready, and the note each one left
 hc-revive cancel    # call it off
 ```
+
+## The notes
+
+An agent in the middle of work writes a file for itself, `~/.local/state/hc-revive/notes/<terminal>.md`: what it was doing, what comes next, and each server, watcher or job it had running, with the command to start it. After the restart its message points to that file. A reboot does not clear the folder. The next **Prepare to restart** does.
 
 ## Good to know
 

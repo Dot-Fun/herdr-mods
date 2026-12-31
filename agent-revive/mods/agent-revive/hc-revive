@@ -16,6 +16,7 @@ HOME = os.path.expanduser("~")
 LINUX = sys.platform.startswith("linux")
 STATE = os.environ.get("HC_REVIVE_STATE") or HOME + "/.local/state/hc-revive"
 SNAP, RUN = STATE + "/snapshot.json", STATE + "/run.json"
+NOTES = STATE + "/notes"  # one file for each agent, where a reboot does not clear it
 ME = os.path.abspath(__file__)
 BIN = HOME + "/.local/bin/hc-revive"
 # What an agent types. It names its terminal, because Codex can run commands outside of it.
@@ -277,10 +278,14 @@ def ask(snap):
     here = {a: e for a, e in snap["agents"].items() if not e.get("gone")}
     todo = [a for a in here if run["agents"].get(a, {}).get("state") in (None, "blocked")]
     text = ("[hc-revive] %s goes down for maintenance soon. Please tidy up now and start nothing new. "
-            "Finish or stop the step you are on, leave no half-written file and no half-done push or merge, and stop what you run in the background on %s. "
-            "Do not commit work you would not normally commit. Then run this, with one line on where you are and what comes next:\n"
-            "%s ready TERMINAL \"<where you are, what comes next>\"\n"
-            "After that, wait. This session resumes by itself after the restart, and a message tells you to go on.") % (HOST, HOST, CALL)
+            "This session resumes by itself after the restart, and a message then tells you to start everything again.\n"
+            "1. Finish or stop the step you are on. Leave no half-written file and no half-done push or merge. Do not commit work you would not normally commit.\n"
+            "2. If you are in the middle of work, or have anything running, write to %s/TERMINAL.md what you need to pick it all up again: what you were doing, what comes next, "
+            "and everything you have running with the command and folder to start it (servers, watchers, loops, timers, background jobs, subagents, agents on other machines). "
+            "Do not use /tmp or a session scratchpad for this, because a reboot can clear them. Write no passwords or keys.\n"
+            "3. Stop what you run in the background on %s.\n"
+            "4. Run this, with one line on where you are:\n%s ready TERMINAL \"<where you are, what comes next>\"\n"
+            "Then wait.") % (HOST, NOTES, HOST, CALL)
     own = os.environ.get("HC_TERMINAL_ID")
 
     def tell(addr):
@@ -309,6 +314,8 @@ def drain():
         snap = save(now, force=True)
         with run_file() as run:
             if run.get("kind") != "drain":
+                shutil.rmtree(NOTES, ignore_errors=True)  # those of the last maintenance
+                os.makedirs(NOTES)
                 run.clear()
                 run.update(kind="drain", host=HOST, at=int(time.time()), agents={})
         ask(snap)
@@ -364,10 +371,12 @@ def command(addr, a, planned):
     text = ("[hc-revive] %s restarted (%s). This is your own session, resumed in the same terminal, %s. "
             "Commands, servers, watchers and subagents that you ran there are gone. Files on disk are as you left them.\n"
             "1. Run this first, so that your user can see you are online: %s back %s\n"
-            "2. If you were in the middle of work, check what was cut off (a half-written file, a commit, a push, a stopped job), repair it, and continue where you left off.\n"
+            "2. If you were in the middle of work, or had anything running: %scheck what was cut off (a half-written file, a commit, a push) and repair it. "
+            "Start again everything you had running that is still needed (servers, watchers, loops, timers, background jobs, subagents). Then continue where you left off.\n"
             "3. Agents you had in Herdr terminals on %s are being resumed in the same way, under the same addresses. Look at `hc ls` before you start a replacement.\n"
             "4. If your work was finished, or you were waiting for a person, only do step 1 and wait.") % (
-        HOST, "planned maintenance" if planned else "not planned: a power cut, a crash or a reboot", addr, CALL, addr, HOST)
+        HOST, "planned maintenance" if planned else "not planned: a power cut, a crash or a reboot", addr, CALL, addr,
+        "read your notes in %s/%s.md, " % (NOTES, addr) if planned and os.path.exists("%s/%s.md" % (NOTES, addr)) else "", HOST)
     if a.get("note"):
         text += "\nYour own note from before the restart: " + a["note"]
     launcher = shutil.which("rungood-" + e["agent"]) or e["agent"]

@@ -72,6 +72,13 @@ class Revive(unittest.TestCase):
         with open(r.command("t1", {"entry": e}, False)) as f:
             self.assertIn("/bin/rungood-codex --no-daemon --model x -c", f.read())
 
+    def test_the_message_points_to_notes_only_after_the_maintenance_they_are_from(self):
+        os.makedirs(r.NOTES, exist_ok=True)
+        open(r.NOTES + "/t1.md", "w").close()
+        for addr, planned, there in (("t1", True, True), ("t1", False, False), ("t2", True, False)):
+            with open(r.command(addr, {"entry": entry()}, planned)) as f:
+                self.assertEqual("/notes/" in f.read(), there)
+
     def test_a_busy_terminal_is_never_typed_into(self):
         a = self.begin(t1=entry())["t1"]
         r.sh = hc = Fake({"state": "live", "pid": 5, "foreground": {"pid": 9, "argv": ["vim"]}})

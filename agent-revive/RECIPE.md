@@ -26,6 +26,7 @@ One line in the status bar that counts the saved agents, and a panel that takes 
 
 - **`hc-revive`** (Python 3, standard library): all the work, the same file on every machine. State in `~/.local/state/hc-revive/`:
   - `snapshot.json`: `{version, epoch: {boot, holders}, agents: {address: {agent, session, cwd, flags, path, title, …}}}`.
+  - `notes/<terminal>.md`: what each agent wrote for itself before a planned restart. A new `drain` empties the folder.
   - `run.json`: the maintenance (`kind: "drain"`) or the revive (`kind: "revive"`) under way, with a state for each agent: `asked`, `ready`, or `lost`, `starting`, `told`, `back`, and `blocked`, `failed`, `gone`. `done` is set when all are `ready`, `back` or `gone`.
 - **`tick`**: compares the boot ID and the core's holder processes with the snapshot. When they changed, the snapshot becomes a revive. Otherwise it saves.
 - **A revive** writes one script for each agent to `go/<terminal>` and types its path into the terminal's shell. The script goes to the folder, restores the `PATH` (Linux), and starts the agent with its old flags, its session ID and the message as first prompt.
@@ -41,6 +42,7 @@ One line in the status bar that counts the saved agents, and a panel that takes 
 - "No, exit" is preselected at the trust question. Read the screen, and press enter only when the marker is on the yes line.
 - After a boot, the core's `PATH` can miss `node`. Save the one that worked.
 - Write the state to disk before `hc send`, so that a crash cannot send twice.
+- Agents like to write notes in `/tmp` or a session scratchpad, and a reboot can clear those. Name the file in the message.
 - Agents write `run.json` while a revive runs. Hold its lock only for one read and write.
 - Codex can run commands in a process outside its terminal, without `HC_TERMINAL_ID`. So the command names the terminal.
 - Codex refuses a flag that it gets twice, and asks about updates at start. Drop the flags that a launcher adds, and pass `-c check_for_update_on_startup=false`.

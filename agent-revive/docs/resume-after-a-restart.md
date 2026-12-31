@@ -11,7 +11,7 @@ A light turns green when an agent has reported that it is back. Here everyone on
 1. Herdr gives each terminal a new shell, at the same address.
 2. Agent Revive starts the agent in it: the same session, folder and flags. Four at a time, so that a cold machine is not overloaded.
 3. If the agent asks whether to trust the folder it worked in before, Agent Revive answers yes.
-4. The agent gets a message: the machine restarted, check what was cut off, and continue. If it left a note before a [planned restart](restart-a-machine.md), the note is in the message.
+4. The agent gets a message: the machine restarted, check what was cut off, start again everything you had running, and continue. After a [planned restart](restart-a-machine.md) the message points to the notes that the agent wrote before.
 5. The agent reports back, and its light turns green.
 
 There is nothing to press. This works for Claude Code, Codex and Antigravity, and for agents that another agent started in the background.
@@ -26,5 +26,5 @@ There is nothing to press. This works for Claude Code, Codex and Antigravity, an
 - An agent you quit less than five minutes before a restart comes back too.
 - Each agent that comes back runs one short turn, also one that had nothing left to do.
 - An agent whose folder is gone, or that does not start, turns red with the reason. The command to try is in `~/.local/state/hc-revive/go/<terminal>`.
-- Programs that are not agents, such as a dev server, do not come back. The message tells each agent to check what it had running.
+- Programs that are not agents, such as a dev server, do not come back by themselves. The agent that ran them starts them again. After a power cut there are no notes, so it goes by its own conversation.
 - One agent that you end with `kill -9` stays gone. Only the loss of the machine or of Herdr Core brings agents back.

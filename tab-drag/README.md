@@ -4,7 +4,7 @@ Drag tabs and panes in the [Herdr](https://herdr.dev) desktop app. Drag a tab al
 
 It also opens agents in floating windows. When an agent names another terminal, such as `t7` or `build-box/t7`, Cmd-click the address. That terminal opens in a window over your tab, and you can read it and type in it there. Back and Forward buttons in the tab bar take you through the panes you looked at, as in a web browser.
 
-![Tab Drag: a split tab with pane headers and three tabs](preview.png)
+![Tab Drag: a split tab with pane headers, three tabs, and the Back and Forward arrows before them](preview.png)
 
 The entry has a layout and four mods:
 
@@ -71,6 +71,10 @@ Only one terminal moves when splitting: the dragged tab's focused pane, or its f
 
 Cmd-click (Ctrl-click on Linux and Windows) a live terminal address in any terminal, or click a helper in the Agents list. Herdr would show its peek, a dialog that covers the tab. `tabs-dnd` closes the peek and opens a floating window instead.
 
+![Two floating windows over a tab. The agent under them named the addresses build-box/t1 and t6](floating-windows.png)
+
+In the picture, the agent in the tab named `build-box/t1` and `t6`, and a click on each opened its window. `build-box/t1` has a tab of its own, so its button is **Go to**. `t6` is a helper without one, so its button is **Keep**.
+
 - Click in the window to type in it. Drag it by its title bar. It stays open until you close it, and it stays when you change tabs. Herdr remembers its spot.
 - The title bar shows the agent's space and tab, its address and its status. If you use the `pokemon-agents` mod, it also shows the Pokémon the agent has there.
 - **Go to** shows the agent in its own tab. A helper without a pane has **Keep**, which gives it a tab. Both close the window.
@@ -79,7 +83,7 @@ Cmd-click (Ctrl-click on Linux and Windows) a live terminal address in any termi
 
 ## Back and Forward
 
-The arrows are at the left of the tab bar. A tooltip names the place each one goes to. `cmd-ctrl-left` and `cmd-ctrl-right` do the same.
+The arrows are at the left of the tab bar, as in the first picture on this page. A tooltip names the place each one goes to. `cmd-ctrl-left` and `cmd-ctrl-right` do the same.
 
 - A pane becomes a step if you stay on it for half a second.
 - A new move after Back clears the steps forward of it.

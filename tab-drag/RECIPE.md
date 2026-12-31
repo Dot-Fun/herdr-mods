@@ -16,6 +16,8 @@ The window is Herdr's `main` layout at app version 0.1.16, with two blocks chang
 - **Pane header**: 10px side padding, 8px gap, 12px text, a 1px `border` line under it. From left: the program icon (14px), the name (medium weight, at most 260px), the folder in `dim` with the home folder shown as `~`, and the status. On hover, four 14px buttons: split right, split down, zoom (or unzoom) and close.
 - **Status bar**, 28px, `workspace-status`.
 
+![Floating windows](floating-windows.png)
+
 A **floating window** is 50% of the window wide and 60% high. The first opens at 25% from the left and 15% from the top, and each new one 30px lower and further right, back to the start after five. Its title bar is 38px, `surface`, with a 1px `border` line under it, 10px side padding, 8px gap and 12.5px text. From left:
 
 - The agent's portrait from `pokemon-agents` (26px, 6px corners) if there is one, else the program icon (14px).

@@ -19,6 +19,8 @@ It also has:
 - **Floating agent windows.** When an agent names another terminal, such as `t7` or `build-box/t7`, Cmd-click the address. That agent opens in a window over your tab, and you can read it and type in it there.
 - **Back and Forward.** Two arrows in the tab bar, and two keys, take you through the panes you looked at, as in a web browser.
 
+![Two floating windows over a tab. The agent under them named the addresses build-box/t1 and t6](tab-drag/floating-windows.png)
+
 ![Tab Drag](tab-drag/preview.png)
 
 [Read more](tab-drag/README.md)

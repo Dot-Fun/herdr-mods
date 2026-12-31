@@ -29,7 +29,7 @@ One line in the status bar that counts the saved agents, and a panel that takes 
   - `run.json`: the maintenance (`kind: "drain"`) or the revive (`kind: "revive"`) under way, with a state for each agent: `asked`, `ready`, or `lost`, `starting`, `told`, `back`, and `blocked`, `failed`, `gone`. `done` is set when all are `ready`, `back` or `gone`.
 - **`tick`**: compares the boot ID and the core's holder processes with the snapshot. When they changed, the snapshot becomes a revive. Otherwise it saves.
 - **A revive** writes one script for each agent to `go/<terminal>` and types its path into the terminal's shell. The script goes to the folder, restores the `PATH` (Linux), and starts the agent with its old flags, its session ID and the message as first prompt.
-- **`ready` and `back`**: the agents run these. They change their own row in `run.json`, found through `HC_TERMINAL_ID`.
+- **`ready` and `back`**: the agents run these. They change their own row in `run.json`. The message has the full command with the terminal in it: `hc-revive ready t7 "<note>"`.
 - **`main.js`**: one `View` for both. With `props().overlay` it is the panel. It only reads the two JSON files, with `readTextFile(path, { on })`.
 - **Timer**: the line runs `tick` every two minutes on macOS. On Linux a systemd user timer does.
 
@@ -42,6 +42,10 @@ One line in the status bar that counts the saved agents, and a panel that takes 
 - After a boot, the core's `PATH` can miss `node`. Save the one that worked.
 - Write the state to disk before `hc send`, so that a crash cannot send twice.
 - Agents write `run.json` while a revive runs. Hold its lock only for one read and write.
+- Codex can run commands in a process outside its terminal, without `HC_TERMINAL_ID`. So the command names the terminal.
+- Codex refuses a flag that it gets twice, and asks about updates at start. Drop the flags that a launcher adds, and pass `-c check_for_update_on_startup=false`.
+- Antigravity marks the selected answer with `>`, Claude with `❯`.
+- Read each machine on its own. One that does not answer must not hold up the lights of the others.
 - Every Herdr window runs the mod, and each app folder has its own copy. Update all of them together.
 - On macOS, one `ps` or `lsof` call costs the same for one process as for fifty.
 - `transition` does not support `background`, and `herdr-app check` does not tell. Fade a child's `opacity`.

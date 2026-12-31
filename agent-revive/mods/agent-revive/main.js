@@ -38,6 +38,7 @@ export default class AgentRevive extends View {
     this.open = null; // machine whose agents are listed
     this.busy = {}; // machine -> the button that was pressed
     this.error = {};
+    this.loading = new Set(); // machines being read
     this.panel = !!props()?.overlay;
     if (checking()) return;
     if (this.panel) this.refresh(machines().map((m) => m.name), cx);
@@ -73,16 +74,21 @@ export default class AgentRevive extends View {
   }
 
   refresh(names, cx) {
-    if (this.loading) return; // a slow machine must not pile up reads
-    this.loading = true;
-    cx.spawn(async (cx) => { try { await this.load(names, cx); } finally { this.loading = false; } });
+    // Each machine on its own: one that is slow or away must not hold up the lights of the others.
+    const up = new Set(machines().filter((m) => m.layout !== "unavailable").map((m) => key(m.name)));
+    for (const m of names) {
+      if (!up.has(key(m)) || this.loading.has(key(m))) continue;
+      this.loading.add(key(m));
+      cx.spawn(async (cx) => { try { await this.load([m], cx); } finally { this.loading.delete(key(m)); } });
+    }
   }
 
   async load(names, cx) {
     let changed = false;
     await Promise.all(names.map(async (m) => {
-      const was = this.seen[key(m)];
-      const now = (await read(m)) ?? (was?.run ? was : null); // a machine that is down keeps its last lights
+      const fresh = await read(m);
+      const was = this.seen[key(m)]; // after the wait: a button may have loaded it meanwhile
+      const now = fresh ?? (was?.run ? was : null); // a machine that is down keeps its last lights
       if (JSON.stringify(now) === JSON.stringify(was)) return;
       this.seen[key(m)] = now;
       changed = true;

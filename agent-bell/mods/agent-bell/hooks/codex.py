@@ -34,9 +34,15 @@ def read(payload):
     return {"by": "keys", "questions": [question(text, [option(ALLOW), option(DENY)], code=code)]}
 
 
-def shown(q, seen):
-    # The whole command, from its $ to the first choice: another one may start the same.
-    return "$%s›1.Yes" % flat(q["code"]) in seen if "code" in q else base.shown(q, seen)
+def shown(q, screen):
+    """A command must be all that the prompt shows, from its $ to the first choice. Another may start or end the same."""
+    if "code" not in q:
+        return base.shown(q, screen)
+    prompts = screen.split("Would you like to run the following command?")
+    if len(prompts) != 2:  # a command can print the heading too
+        return False
+    found = re.search(r"^\s*\$ (.*)^\s*› 1\. Yes", prompts[1], re.M | re.S)
+    return bool(found) and flat(found[1]) == flat(q["code"])
 
 
 def keys(ask, screen):

@@ -14,7 +14,7 @@ import importlib, io, json, os, shutil, subprocess, sys, tarfile, time, uuid
 sys.dont_write_bytecode = True
 ME = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, ME)
-from ask import Answered, flat
+from ask import Answered
 
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, ".local/share/agent-bell")
@@ -170,7 +170,7 @@ def answer(terminal, given):
 def on_screen(a, screen, q):
     """A key goes only to the question it is for. Wrapped lines and borders differ, so compare without spaces."""
     for _ in range(12):
-        if a.shown(q, flat(screen())):
+        if a.shown(q, screen()):
             return
         time.sleep(0.25)
     raise RuntimeError("its question is not on its screen")

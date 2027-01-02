@@ -86,7 +86,7 @@ hc label "$HC_TERMINAL_ID" "bell.say=Photo upload: I need access to the storage 
 
 ## Known limits
 
-- Plans to approve, edits, sign-ins, and the question whether to trust a folder have no choices in the list. Nor has a command that the list cannot show whole.
+- Plans to approve, edits, sign-ins, and the question whether to trust a folder have no choices in the list. Nor has a command that the list cannot show whole and exactly as it is.
 - An agent that ends its turn with a question in plain text looks finished to Herdr. It is not on the list.
 - If you skip a Codex question in its terminal, it stays on the list until you press ✓.
 - An agent outside Herdr, or on a machine that Herdr cannot reach, is not on the list.

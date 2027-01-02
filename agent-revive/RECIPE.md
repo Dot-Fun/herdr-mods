@@ -11,6 +11,7 @@ One line in the status bar that counts the saved agents, and a panel that takes 
 - `↻ 23 agents saved` in `dim` at rest.
 - `studio: 15/22 ready` or `studio: 15/22 back` in `working` while a run is under way.
 - `● studio: safe to restart` or `● studio: all 22 back` in `ansi2` (green) when it is done.
+- `agent check failed` in `blocked` when the last `tick` on this Mac ended with an error. The tooltip has the last line of the error. The next `tick` that works clears it.
 
 **The panel**, a 460 by 440 window titled `Restart a machine`. One section for each machine: its name (13.5px, semibold), a status line (12px), and one button, `Prepare to restart` or `Call it off`. Under it, one 10px ring for each agent, 6px apart. `ansi2` with a filled centre: reported. `working`, empty: tidying up or starting. `blocked`, filled: needs you. `dim`, empty: waits for its turn. Below, a 12px row for each agent that has not reported: an 8px ring like its light, the name, and the reason in the color of the ring. Red rows first, then yellow, then grey. A click on the machine's name lists the ready ones too.
 

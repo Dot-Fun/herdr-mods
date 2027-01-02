@@ -54,6 +54,7 @@ export default class AgentRevive extends View {
     this.open = null; // machine whose agents are listed
     this.busy = {}; // machine -> the button that was pressed
     this.error = {};
+    this.failed = null; // why this Mac's last check failed: nothing is saved or revived until one works
     this.loading = new Set(); // machines being read
     this.held = {}; // machine -> what its lights said at the last look
     this.panel = !!props()?.overlay;
@@ -82,11 +83,13 @@ export default class AgentRevive extends View {
   tick(cx) {
     cx.spawn(async (cx) => {
       // A revive can take minutes, so show it while it runs.
-      const work = tool("tick", null, 600000).catch(() => {});
+      const work = tool("tick", null, 600000).catch((e) => ({ code: 1, stderr: String(e) }));
       await Promise.race([work, cx.sleep(4000)]);
       await this.load([null], cx);
-      await work;
+      const r = await work;
+      this.failed = r.code ? (r.stderr || r.stdout || "it did not answer").trim().split("\n").pop() : null;
       await this.load([null], cx);
+      cx.notify();
     });
   }
 
@@ -165,6 +168,7 @@ export default class AgentRevive extends View {
   // --- the line in the status bar
 
   line() {
+    if (this.failed) return ["agent check failed", "blocked"];
     const runs = Object.entries(this.seen).filter(([, s]) => s?.run).map(([m, { run }]) => {
       const agents = look(run, m);
       return { run, all: agents.length, done: count(agents, "done") };
@@ -184,7 +188,7 @@ export default class AgentRevive extends View {
     const [text, tone] = this.line();
     return h_flex().size_full().px(14).items_center().justify_end().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8)
       .child(div().id("revive-open").cursor_pointer().truncate().text_color(t[tone] ?? t.dim).hover((s) => s.text_color(t.foreground))
-        .tooltip("Get a machine ready for a restart, and see who is back")
+        .tooltip(this.failed ? `The last check failed: ${this.failed}` : "Get a machine ready for a restart, and see who is back")
         .on_click(() => openOverlay({ mod: "agent-revive", kind: "window", key: "agent-revive", keep: true, width: 460, height: 440 })).child(text));
   }
 

@@ -34,6 +34,7 @@ There is nothing to press. This works for Claude Code, Codex and Antigravity, an
 ## Good to know
 
 - On a Mac, log in after the restart. Herdr must open at login, because its mod starts the check.
+- If the line says `agent check failed`, the last check on this Mac ended with an error. Point at it to read the error. The next check is two minutes later. A failed check on another machine does not show there.
 - A session is never guessed. It comes from the process that ran in that terminal.
 - An agent that starts less than two minutes before a power cut can be missed.
 - An agent you quit less than five minutes before a restart comes back too.

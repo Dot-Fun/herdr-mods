@@ -24,6 +24,12 @@ Drag a tab or a pane to reorder it, split the shown tab with it, give it a tab o
 
 [![The server tab dragged over the right half of the pane area. The right half lights up, and the sidebar lists the spaces it can move to](navigator/preview.png)](navigator/docs/drag.md)
 
+## Agent Bell
+
+A bell in the tab bar counts the agents that need you, on every machine. Click it to see what each one asks, and answer from the list. It works with Claude Code, Codex and Antigravity, and the agents need no new instruction.
+
+[![The list under the bell. One agent asks which session store to use and shows three choices. Three more agents wait under it](agent-bell/preview.png)](agent-bell/README.md)
+
 ## Prefix Keys
 
 A `ctrl-b` prefix, as in tmux. Press `ctrl-b`, then one key to split, move, zoom or close panes, switch tabs, open a second window, or send a pane to another space, as in the picture.
@@ -64,7 +70,7 @@ Each folder is one entry in the Herdr mod gallery. Each entry works alone. To ad
 Read ~/.config/herdr-app/AGENTS.md, then add this mod: herdr.dev/mods/Dot-Fun/herdr-mods/<entry>
 ```
 
-Put `navigator`, `prefix-keys`, `machine-switch`, `agent-revive` or `tui-bridge` in place of `<entry>`.
+Put `navigator`, `agent-bell`, `prefix-keys`, `machine-switch`, `agent-revive` or `tui-bridge` in place of `<entry>`.
 
 ## License
 

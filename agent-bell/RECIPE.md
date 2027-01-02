@@ -22,7 +22,7 @@ Seen messages are under `Earlier`, in `muted`. An empty list shows a sleeping Sn
 
 ## How it behaves
 
-- The bell swings once (four pictures, 110 ms each) when an agent is added. It is still otherwise, and makes no sound.
+- The bell swings once (four pictures, 110 ms each) when an agent is added. When the pointer comes over it, it rocks once and comes to rest: 9 degrees to one side, 6 to the other, 3 back (14 pictures, 45 ms each). A new agent's swing takes over from a rock. Both run in one task from `init`: Herdr ends a task that starts in `render` at its first wait. It is still otherwise, and makes no sound.
 - After an answer the row shows `✓ Sent: Redis` for 1.6 seconds and leaves. If the agent still asks 6 seconds later, or the answer could not be given, the row says why and offers its terminal.
 - Text goes only to the question it was typed for. If that agent moves on, the field is emptied.
 - A message counts as seen when the person moves to that agent, replies, presses `✓`, or answers the agent in its terminal so that it works again.
@@ -42,5 +42,5 @@ Seen messages are under `Earlier`, in `muted`. An empty list shows a sleeping Sn
   - Claude Code: a `PermissionRequest` hook runs beside the prompt. It waits for `bell.answer` and returns it. It follows `hc events`, so it does not poll, and it ends when the prompt is gone.
   - Codex: a `PreToolUse` hook on `^request_user_input.*` and a `PermissionRequest` hook write down the question. The answer is typed: shift+left opens the questions, then the number of the option. A command takes `y` or esc. `UserPromptSubmit` brings each answer given in the terminal.
   - Antigravity: a `PreToolUse` hook on `ask_question` writes down the question. The answer is typed.
-- **Never a guess.** A payload that an adapter does not know gives no choices, only the terminal. Before a key is pressed, the ask must still have the same id, and its question and first option must be on the screen. A command must be all that the prompt on the screen shows. A command has no choices if it has settings that the list does not show, or characters that do not show as they are, such as ones that turn the text around.
+- **Never a guess.** A payload that an adapter does not know gives no choices, only the terminal. Before a key is pressed, the ask must still have the same id, and its question and first option must be on the screen. A command must be all that the prompt on the screen shows, space for space. A line break that is not in the command counts only at the end of a full row. A command has no choices if it has settings that the list does not show, or characters that do not show as they are, such as ones that turn the text around.
 - Tests: `python3 agent-bell/test-agent-bell.py` and `node agent-bell/test-requests.mjs`. With real agents: `agent-bell check`.

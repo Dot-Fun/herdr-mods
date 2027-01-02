@@ -1,5 +1,6 @@
 // Agent Bell: every agent that needs you, in one list, and the answers given from there.
-// - The bell, a block in the layout: how many wait. It swings once for a new one.
+// - The bell, a block in the layout: how many wait. It swings once for a new one, and rocks a little
+//   when the pointer comes over it.
 // - The list, a popup under it (props.part "list").
 // What an agent asks is on its terminal as labels (requests.js). hooks/agent-bell puts it there, and types
 // or hands over the answer. What has no buttons opens as Herdr's peek: the agent's own terminal.
@@ -11,6 +12,8 @@ import { requests, waiting, ago, machineOf } from "./requests.js";
 
 const WIDTH = 430, HEIGHT = 620, GAP = 8;
 const SWING = ["bell-1", "bell-2", "bell-3", "bell"], SWING_MS = 110;
+// A soft push that dies out: the degrees are in the names of the pictures.
+const ROCK = ["right-3", "right-6", "right-9", "right-9", "right-6", "bell", "left-3", "left-6", "left-6", "left-3", "bell", "right-3", "right-3", "bell"], ROCK_MS = 45;
 const SENT_MS = 1600; // an answered row stays this long, to show what was sent
 const STUCK_MS = 6000; // still asking this long after the answer: point to the terminal
 const SLEEPER = "data/pokemon-agents/sprites/0143/sleep.gif"; // from the pokemon-agents mod, when it is there
@@ -58,6 +61,7 @@ export default class AgentBell extends View {
     this.sent = {}; // request -> { text, at, row, error }
     this.open = undefined; // the request whose answers show
     if (checking()) return;
+    if (!this.list) cx.spawn((cx) => this.play(cx));
     if (this.list) {
       this.input = InputState.new({ placeholder: "Type an answer" });
       this.input.on("change", () => { if (this.input.value()) this.typed = this.field?.id; });
@@ -78,7 +82,7 @@ export default class AgentBell extends View {
   watch(all, cx) {
     // By agent: a stop and the question that explains it arrive one after the other, and leave so too.
     const keys = waiting(all).map((r) => (r.kind === "said" ? r.key : r.address));
-    if (this.known && keys.some((k) => !this.known.has(k))) this.ring(cx);
+    if (this.known && keys.some((k) => !this.known.has(k))) this.swing(SWING, SWING_MS);
     this.known = new Set(keys);
     // Seen: the person goes to the agent after it spoke, or answers it there, so that it works again.
     const here = panes().find((p) => p.focused)?.terminal ?? null;
@@ -91,17 +95,27 @@ export default class AgentBell extends View {
     }
   }
 
-  ring(cx) {
-    if (this.ringing) return;
-    this.ringing = true;
-    cx.spawn(async (cx) => { // four redraws, then still
-      for (const icon of SWING) {
+  swing(icons, ms) {
+    this.next = { icons, ms };
+    this.wake?.();
+  }
+
+  // One redraw for each picture, then still. A new swing takes over from the one before.
+  // It runs from init: a task that starts while the bell is drawn ends at its first wait.
+  async play(cx) {
+    for (;;) {
+      while (!this.next) await new Promise((go) => { this.wake = go; });
+      const { icons, ms } = this.next;
+      this.next = null;
+      this.swinging = true;
+      for (const icon of icons) {
+        if (this.next) break;
         this.icon = icon;
         cx.notify();
-        await cx.sleep(SWING_MS);
+        await cx.sleep(ms);
       }
-      this.ringing = false;
-    });
+      this.swinging = false;
+    }
   }
 
   show() {
@@ -117,6 +131,7 @@ export default class AgentBell extends View {
       .child(h_flex().id("agent-bell").h(26).px(7).gap(5).items_center().rounded(6).cursor_pointer().text_color(n ? t.foreground : t.muted)
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(n ? `${n} ${n === 1 ? "agent needs" : "agents need"} you` : "Nobody needs you")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => this.show())
+        .on_hover((over) => { if (over && !this.swinging && !this.next) this.swing(ROCK, ROCK_MS); })
         .child(svg(`mods/agent-bell/${this.icon}.svg`).size(16))
         .when(n > 0, (d) => d.child(h_flex().h(17).min_w(17).px(4).rounded(9).items_center().justify_center().bg(t.blocked).text_color(t.chrome).text_size(11).font_semibold().child(String(n)))));
   }

@@ -159,7 +159,7 @@ def answer(terminal, given):
     for n, steps in enumerate(plan):
         if n in done:
             continue
-        on_screen(a, screen, ask["questions"][n])
+        on_screen(a, screen, ask["questions"][n], now["cols"])
         if load(get(terminal)["labels"].get("bell.ask")).get("id") != ask["id"]:
             raise RuntimeError("the agent moved on")
         for step in steps:
@@ -167,10 +167,10 @@ def answer(terminal, given):
             time.sleep(0.4)
 
 
-def on_screen(a, screen, q):
+def on_screen(a, screen, q, width):
     """A key goes only to the question it is for. Wrapped lines and borders differ, so compare without spaces."""
     for _ in range(12):
-        if a.shown(q, screen()):
+        if a.shown(q, screen(), width):
             return
         time.sleep(0.25)
     raise RuntimeError("its question is not on its screen")

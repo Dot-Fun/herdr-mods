@@ -29,7 +29,7 @@ class Terminal:
 
     def __call__(self, verb, *args, timeout=0):
         if verb == "get":
-            return json.dumps({"labels": self.labels, "state": "live", "status": {"state": self.state}})
+            return json.dumps({"labels": self.labels, "state": "live", "cols": 20, "status": {"state": self.state}})
         if verb == "read":
             return self.screens[0]
         if verb == "label":
@@ -105,21 +105,21 @@ class Bell(unittest.TestCase):
         self.assertEqual(t.typed, [["2"]])
 
     def test_codex_command(self):
-        t = Terminal(screens=[ASKS + "  Reason: to test\n\n  $ touch made-\n  it\n\n› 1. Yes, proceed (y)"])
-        ask = self.ask("codex", {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "touch made-it"}}, t)
+        t = Terminal(screens=[ASKS + "  Reason: to test\n\n  $ touch /tmp/made-\n  it\n\n› 1. Yes, proceed (y)"])
+        ask = self.ask("codex", {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "touch /tmp/made-it"}}, t)
         self.give(t, ask, ["Deny"])
         self.assertEqual(t.typed, [["esc"]])
 
     def test_a_command_is_allowed_only_if_all_of_it_was_shown(self):
         run = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "touch made-it"}}
-        for other in ("touch made-it && rm -rf /", "rm -rf /; echo $ touch made-it", "touch made -it", "touch  made-it", "touchmade-it", "rm -rf /\n$ touch made-it",
+        for other in ("touch made-it && rm -rf /", "rm -rf /; echo $ touch made-it", "touch made -it", "touch  made-it", "touchmade-it", "touch\nmade-it", "rm -rf /\n$ touch made-it",
                       "rm -rf /\n" + ASKS + "$ touch made-it"):
             t = Terminal(screens=[ASKS + "$ " + other + "\n› 1. Yes, proceed (y)"])
             ask = self.ask("codex", run, t)
             with self.assertRaisesRegex(RuntimeError, "not on its screen"):
                 self.give(t, ask, ["Allow once"])
             self.assertEqual(t.typed, [])
-        for more in ({"command": "x" * 2001}, {"command": "touch \u202ea"}, {"command": "rm a\rtouch b"}, {"command": "touch\u00a0a"}, {"network": "all"}, {"dangerouslyDisableSandbox": True}):
+        for more in ({"command": "x" * 2001}, {"command": "touch \u202ea"}, {"command": "rm a\rtouch b"}, {"command": "touch\u00a0a"}, {"command": "touch\ta"}, {"network": "all"}, {"dangerouslyDisableSandbox": True}):
             for name in ("claude", "codex"):
                 t = Terminal()
                 self.assertEqual(self.run_hook(name, {**run, "tool_input": {**run["tool_input"], **more}}, t), "")

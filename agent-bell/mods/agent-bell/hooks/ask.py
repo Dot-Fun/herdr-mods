@@ -12,7 +12,7 @@ An adapter (claude.py, codex.py, agy.py) has:
   read(payload)  an ask, Answered, or None when the list should leave it to the terminal. It may also
                  raise: a payload it does not know must never turn into a guess.
   reply(payload, answers)  by hook: what the hook prints
-  shown(q, screen)  by keys: is this question on the screen?
+  shown(q, screen, width)  by keys: is this question on the screen?
   keys(ask, screen), steps(ask, n, picked)  by keys: lists are keys to press, strings are text to type
   START, TELL    for `agent-bell check`
 """
@@ -39,7 +39,7 @@ def command(given, known):
         raise ValueError("a command with more to it: %s" % ", ".join(sorted(set(given) - {"command", *known})))
     if len(given["command"]) > 2000:
         raise ValueError("a command too long to show")
-    if any(c not in "\n\t " and unicodedata.category(c)[0] in "CZ" for c in given["command"]):
+    if any(c not in "\n " and unicodedata.category(c)[0] in "CZ" for c in given["command"]):
         raise ValueError("a command with characters that do not show as they are")
     return words(given["command"])
 
@@ -55,7 +55,7 @@ def flat(text):
     return "".join(text.split())
 
 
-def shown(q, screen):
+def shown(q, screen, width):
     """A question with numbered options. Some have a box before the name."""
     seen = flat(screen)
     first = flat(q["options"][0]["label"])[:30]

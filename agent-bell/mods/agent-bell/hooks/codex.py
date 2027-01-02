@@ -34,24 +34,41 @@ def read(payload):
     return {"by": "keys", "questions": [question(text, [option(ALLOW), option(DENY)], code=code)]}
 
 
-def on_lines(code):
-    """The command as the terminal shows it: it may break a line anywhere, but every space and line break is there."""
-    def part(text):
-        if not text.isspace():
-            return r"(?: *\n\s*)?".join(map(re.escape, text))
-        return r"\s*\n\s*" if "\n" in text else r"\s+" if "\t" in text else r"(?:%s| *\n\s*)" % text
-    return "".join(map(part, re.findall(r"\s+|\S+", code.strip())))
+def same(code, rows, width):
+    """Are these rows the whole command? A row may end where the command has a line break, or where it is full."""
+    at, last = 0, 0
+    for n, (left, row) in enumerate(rows):
+        if n:
+            rest = code[at:].lstrip(" ")
+            gap = len(code) - at - len(rest)
+            word = re.match(r"\S+", row)
+            full = bool(word) and last + gap + len(word[0]) > width - 2
+            if full == rest.startswith("\n"):  # a break too many, or one that could be either
+                return False
+            at += gap + (not full)
+        if not code.startswith(row, at):
+            return False
+        at, last = at + len(row), left + len(row)
+    return at == len(code)
 
 
-def shown(q, screen):
+def shown(q, screen, width):
     """A command must be all that the prompt shows, from its $ to the first choice. Another may start or end the same."""
     if "code" not in q:
-        return base.shown(q, screen)
+        return base.shown(q, screen, width)
     prompts = screen.split("Would you like to run the following command?")
     if len(prompts) != 2:  # a command can print the heading too
         return False
-    found = re.search(r"^\s*\$ (.*)^\s*› 1\. Yes", prompts[1], re.M | re.S)
-    return bool(found and re.fullmatch(on_lines(q["code"]), found[1].strip()))
+    rows = prompts[1].split("\n")
+    first = next((n for n, r in enumerate(rows) if r.lstrip(" ").startswith("$ ")), None)
+    end = max((n for n, r in enumerate(rows) if r.startswith("› 1. Yes")), default=0)
+    if first is None or end <= first:
+        return False
+    left = rows[first].index("$")
+    given = [(left + 2, rows[first][left + 2:].rstrip())] + [(left, r[left:].rstrip()) for r in rows[first + 1:end]]
+    while given and not given[-1][1]:
+        given.pop()
+    return same(re.sub(r" +(?=\n)", "", q["code"].strip()), given, width)
 
 
 def keys(ask, screen):

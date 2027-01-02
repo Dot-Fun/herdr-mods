@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the hooks of agent-bell against a fake hc. Run: python3 agent-bell/test-agent-bell.py"""
-import contextlib, importlib.machinery, importlib.util, io, json, os, sys, unittest
+import contextlib, importlib.machinery, importlib.util, io, json, os, sys, unittest, unittest.mock
 
 sys.dont_write_bytecode = True
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mods/agent-bell/hooks/agent-bell")
@@ -8,6 +8,7 @@ loader = importlib.machinery.SourceFileLoader("agent_bell", path)
 b = importlib.util.module_from_spec(importlib.util.spec_from_loader("agent_bell", loader))
 loader.exec_module(b)
 b.time.sleep = lambda _: None
+HC = b.hc  # the tests put a fake in its place
 
 CLAUDE = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [
     {"question": "Which color?", "header": "Color", "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue"}], "multiSelect": False},
@@ -134,6 +135,14 @@ class Bell(unittest.TestCase):
         self.run_hook("claude", {"tool_name": "Bash", "tool_input": {"command": "login --key s3cret", "odd": "s3cret"}}, Terminal())
         self.assertIn("odd", self.errors[0])
         self.assertNotIn("s3cret", self.errors[0])
+
+    def test_a_call_that_takes_too_long_does_not_tell_its_values(self):
+        def late(cmd, timeout, **_):
+            raise b.subprocess.TimeoutExpired(cmd, timeout)
+        with unittest.mock.patch.object(b.subprocess, "run", late), self.assertRaises(b.subprocess.TimeoutExpired) as e:
+            HC("label", "t1", "bell.ask=secret")
+        self.assertNotIn("secret", repr(e.exception))
+        self.assertIn("hc label", repr(e.exception))
 
     def test_agy_ticks_several(self):
         t = Terminal(screens=["Question 1/2: Which color?\n> 1. Red", "Question 2/2: Which sizes?\n> 1. [ ] Small"])

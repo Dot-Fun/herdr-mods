@@ -27,7 +27,10 @@ ENV = {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}
 
 def hc(*args, timeout=30):
     path = shutil.which("hc") or os.path.join(HOME, ".local/bin/hc")
-    p = subprocess.run([path, *args], capture_output=True, text=True, timeout=timeout, env=ENV, stdin=subprocess.DEVNULL)
+    try:
+        p = subprocess.run([path, *args], capture_output=True, text=True, timeout=timeout, env=ENV, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:  # its text is the whole command, and that can hold secrets
+        raise subprocess.TimeoutExpired("hc " + args[0], timeout) from None
     if p.returncode:
         raise RuntimeError((p.stderr or p.stdout).strip() or "hc %s failed" % args[0])
     return p.stdout

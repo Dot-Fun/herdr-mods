@@ -20,10 +20,11 @@ A dialog overlay, 0.9 of the window wide and 0.85 high, on `popover` with `foreg
 ## How it behaves
 
 - **Status**: the dot and word use the theme color named by the agent's status (`working`, `blocked`, `done`, `idle`), or `unknown` for any other value. A missing status shows as `unknown`.
-- **Agent list**: on open and every 15000ms. It runs `herdr machine list --json` and keeps the labels with `enabled: true`. Then it runs `herdr api snapshot` for this computer and `herdr --machine <label> api snapshot` for each label, all at once. Each machine block updates when its own answer arrives. A list load does not start while one is still running.
+- **Agent list**: on open and every 15000ms. It runs `herdr machine list --json` and keeps the labels with `enabled: true`. Then it runs `herdr api snapshot` for this computer and `herdr --machine <label> api snapshot` for each label, all at once. Each machine block updates when its own answer arrives. A list load does not start while one is still running. An answer that changes nothing does not redraw.
 - **Agent fields** from the snapshot: `pane_id`, `agent` (else `agent`), `agent_status` (else `unknown`), title from `name`, else `terminal_title_stripped`. The space and tab names come from the snapshot's `workspaces` and `tabs` labels.
 - **Click an agent**: it becomes the choice, the screen clears and is read at once, and the prompt field takes focus.
-- **Screen**: every 3000ms for the chosen agent, `herdr [--machine <label>] agent read <pane> --source visible`. Trailing blank space is cut. A failed read shows `read failed: <last line>`.
+- **Screen**: every 3000ms for the chosen agent, `herdr [--machine <label>] agent read <pane> --source visible`. Trailing blank space is cut. A failed read shows `read failed: <last line>`. The same text again does not redraw.
+- **Window out of sight** (`window()?.visible` is `false`): no polls. The first 3000ms tick after the window is back reads the screen, and also the list if a list load was skipped.
 - **Enter in the field**: if the text is not empty and no send is running, it runs `herdr [--machine <label>] agent prompt <pane> <text>`. The note shows `sending…`, then `sent` (the field clears), `send failed: <last line>`, or `send unconfirmed: <last line>` when the call throws, such as on a timeout. The screen is read again after each send.
 - **Escape** closes the dialog, as for any dialog overlay.
 
@@ -31,7 +32,7 @@ A dialog overlay, 0.9 of the window wide and 0.85 high, on `popover` with `foreg
 
 - **Mod** `mods/herdr-tui`: one View. `mod.json`: `{ "place": "none", "title": "Herdr TUI", "overlay": { "kind": "dialog", "width": 0.9, "height": 0.85 } }`. It opens with `mod.open {name: "herdr-tui"}`.
 - **gpui-base**: `v_flex`, `h_flex`, `InputState`, `Input`. The field's `submit` event sends.
-- **herdr functions**: `exec`, `theme`, `settings`, `checking`.
+- **herdr functions**: `exec`, `theme`, `settings`, `checking`, `window`.
 - **Program**: `herdr`, the TUI's CLI: `machine list --json`, `api snapshot`, `agent read <pane> --source visible`, `agent prompt <pane> <text>`, each with `--machine <label>` for another machine.
 - **Timings**: list 15000ms, screen 3000ms, query timeout 8000ms, send timeout 20000ms.
 - No art. No layout. No keys.

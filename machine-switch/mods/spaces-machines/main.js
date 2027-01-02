@@ -36,10 +36,12 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
-// Places looked at together (two git runs each). All at once, a few hundred spaces
+// Places looked at together (at most two git runs each). All at once, a few hundred spaces
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
+// Written by every `git status` and `git add`: they move no branch and no ahead/behind.
+const NO_REF = /^(worktrees\/[^/]+\/)?(objects\/|index$|.*\.lock$)/;
 
 // Both runs, finished: a place isn't done while one of its runs still holds a slot.
 async function both(a, b) {
@@ -356,13 +358,15 @@ export default class Spaces extends View {
       while (this.pending.size) {
         const keys = [...this.pending];
         this.pending.clear();
+        const before = JSON.stringify(this.git);
         let next = 0;
         await Promise.all(Array.from({ length: Math.min(AT_ONCE, keys.length) }, async () => {
           while (next < keys.length) await this.check(keys[next++], cx);
         }));
+        // A redraw of this list redraws the window: only when a look found something new.
+        if (JSON.stringify(this.git) !== before) cx.notify();
       }
       this.refreshing = false;
-      cx.notify();
     });
   }
 
@@ -373,21 +377,18 @@ export default class Spaces extends View {
     this.unsure.delete(key);
     try {
       // Ref-only reads avoid scanning the worktree or waking its index watch.
-      // Two reads: a folder name may itself contain a newline.
-      const [r, common] = await both(
-        exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
-        exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
-      );
-      if (r.code !== 0 || common.code !== 0) {
+      // git prints the unknown --and as it is: a folder name may itself contain a newline.
+      const r = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--and", "--git-common-dir"], { cwd, on });
+      if (r.code !== 0) {
         // Only git's own "no" is remembered as no repo; anything else is asked again.
-        if (!/not a git repository/i.test(r.code !== 0 ? r.stderr : common.stderr)) {
+        if (!/not a git repository/i.test(r.stderr)) {
           this.unsure.add(key);
           this.git[key] ??= null;
         } else this.git[key] = null;
         return;
       }
       // The repo's own .git folder names it; a worktree's top differs from it.
-      const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
+      const [top, repo] = r.stdout.replace(/\n$/, "").split("\n--and\n");
       const [branch, counts] = await both(
         exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
         exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
@@ -412,8 +413,13 @@ export default class Spaces extends View {
       let current = pending;
       try {
         for (;;) {
-          await current;
+          const paths = await current;
           if (this.watching.get(repo) !== current) return;
+          if (paths.length && paths.every((p) => p.startsWith(`${repo}/`) && NO_REF.test(p.slice(repo.length + 1)))) {
+            current = watchFolder(repo);
+            this.watching.set(repo, current);
+            continue;
+          }
           // Coalesce bursts of .git/ writes before spawning git subprocesses.
           await cx.sleep(1500);
           if (this.watching.get(repo) !== current) return;

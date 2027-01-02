@@ -45,7 +45,7 @@ The note beside the prompt field shows `sending…`, `sent`, `send failed: <erro
 ## Known limits
 
 - The `herdr` TUI program must be on the PATH that the app sees. The app takes its PATH from your login shell.
-- The bridge polls. It reloads the agent list every 15 seconds and the selected agent's screen every 3 seconds. A change in the TUI can take that long to show.
+- The bridge polls. It reloads the agent list every 15 seconds and the selected agent's screen every 3 seconds. A change in the TUI can take that long to show. It does not poll while Herdr's window is out of sight (minimized, fully covered or on another Space). It reads again within 3 seconds after the window is back.
 - It can read a pane and send a prompt, nothing else. It does not answer questions, press keys, close agents or switch tabs in the TUI.
 - It lists only machines that are enabled in `herdr machine list`. A slow or offline machine shows `…` or `unreachable`, and the others still load.
 - Each `herdr` call times out after 8 seconds. A send times out after 20 seconds.

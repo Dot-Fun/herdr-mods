@@ -4,12 +4,15 @@
 // Agents are addressed by pane id, because most have no herdr agent name.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, theme, settings, checking } from "herdr";
+import { exec, theme, settings, checking, window } from "herdr";
 
 const LIST_MS = 15000;
 const SCREEN_MS = 3000;
 const QUERY_MS = 8000;
 const SEND_MS = 20000;
+
+// Minimized, fully covered or on another Space: nobody sees an answer.
+const hidden = () => window()?.visible === false;
 
 const lastLine = (s) => String(s ?? "").trim().split("\n").pop().slice(0, 200);
 
@@ -50,29 +53,38 @@ export default class HerdrTui extends View {
     this.input.on("submit", (_e, cx) => this.send(cx));
     if (checking()) return;
     this.loadList(cx);
-    cx.timer.every(LIST_MS, (cx) => this.loadList(cx));
-    cx.timer.every(SCREEN_MS, (cx) => this.loadScreen(cx));
+    cx.timer.every(LIST_MS, (cx) => { if (hidden()) this.missed = true; else this.loadList(cx); });
+    cx.timer.every(SCREEN_MS, (cx) => {
+      if (hidden()) return;
+      if (this.missed) { this.missed = false; this.loadList(cx); }
+      this.loadScreen(cx);
+    });
   }
 
   loadList(cx) {
     if (this.listing) return;
     this.listing = true;
     cx.spawn(async (cx) => {
+      // A redraw of a mod redraws the whole window, so an answer that changes nothing is not drawn.
+      const show = (machines) => {
+        if (JSON.stringify(machines) === JSON.stringify(this.machines)) return;
+        this.machines = machines;
+        cx.notify();
+      };
       let labels = [];
       try {
         const r = await exec("herdr", ["machine", "list", "--json"], { timeout: QUERY_MS });
         labels = JSON.parse(r.stdout).filter((m) => m.enabled).map((m) => m.label);
       } catch (e) {
         this.note = `machine list failed: ${lastLine(e?.message ?? e)}`;
+        cx.notify();
       }
       const all = [null, ...labels];
-      this.machines = all.map((label) => this.machines.find((m) => m.label === label) ?? { label, loading: true });
-      cx.notify();
+      show(all.map((label) => this.machines.find((m) => m.label === label) ?? { label, loading: true }));
       // Each machine shows as soon as it answers; a slow or offline one waits only for itself.
       await Promise.all(all.map(async (label) => {
         const got = await snapshot(label);
-        this.machines = this.machines.map((m) => (m.label === label ? { label, ...got } : m));
-        cx.notify();
+        show(this.machines.map((m) => (m.label === label ? { label, ...got } : m)));
       }));
       this.listing = false;
     });
@@ -91,7 +103,7 @@ export default class HerdrTui extends View {
         text = `read failed: ${lastLine(e?.message ?? e)}`;
       }
       this.reading = false;
-      if (this.sel !== sel) return;
+      if (this.sel !== sel || text === this.screen) return;
       this.screen = text;
       cx.notify();
     });

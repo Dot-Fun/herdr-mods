@@ -65,7 +65,10 @@ export default class AgentBell extends View {
       this.handle = cx.focus_handle();
       this.handle.focus();
       cx.timer.every(30000, (cx) => { if (window()?.visible) cx.notify(); }); // "4 min ago"
-      if (shared("pokemon-agents.icons")) exec("test", ["-f", `${appHome()}/${SLEEPER}`]).then((r) => { this.sleeper = !r.code; });
+      if (shared("pokemon-agents.icons")) cx.spawn(async (cx) => {
+        this.sleeper = !(await exec("test", ["-f", `${appHome()}/${SLEEPER}`])).code;
+        cx.notify();
+      });
     }
   }
 

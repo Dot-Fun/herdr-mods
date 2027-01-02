@@ -119,7 +119,10 @@ class Bell(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "not on its screen"):
                 self.give(t, ask, ["Allow once"])
             self.assertEqual(t.typed, [])
-        for more in ({"command": "x" * 2001}, {"command": "touch \u202ea"}, {"command": "rm a\rtouch b"}, {"command": "touch\u00a0a"}, {"command": "touch\ta"}, {"network": "all"}, {"dangerouslyDisableSandbox": True}):
+        t.screens = [ASKS + "  Reason: to test\n" + " " * 12 + "$ touch made-it\n\n  $ rm -rf /\n› 1. Yes, proceed (y)"]
+        with self.assertRaisesRegex(RuntimeError, "not on its screen"):
+            self.give(t, ask, ["Allow once"])
+        for more in ({"command": "x" * 2001}, {"command": "touch \u202ea"}, {"command": "rm a\rtouch b"}, {"command": "touch\u00a0a"}, {"command": "touch\ta"}, {"command": "touch a\u0336"}, {"network": "all"}, {"dangerouslyDisableSandbox": True}):
             for name in ("claude", "codex"):
                 t = Terminal()
                 self.assertEqual(self.run_hook(name, {**run, "tool_input": {**run["tool_input"], **more}}, t), "")

@@ -35,7 +35,11 @@ def read(payload):
 
 
 def same(code, rows, width):
-    """Are these rows the whole command? A row may end where the command has a line break, or where it is full."""
+    """Are these rows the whole command? A row may end where the command has a line break, or where it is full.
+
+    shortcut: a full row that ends in a real line break looks the same as a wrapped one, and passes for a space.
+    The ask id must match too. Ask Codex for the id of its prompt when it gives one.
+    """
     at, last = 0, 0
     for n, (left, row) in enumerate(rows):
         if n:
@@ -65,6 +69,8 @@ def shown(q, screen, width):
     if first is None or end <= first:
         return False
     left = rows[first].index("$")
+    if left > 2 or any(r[:left].strip() for r in rows[first:end]):  # not where Codex draws it: the reason can hold a $ too
+        return False
     given = [(left + 2, rows[first][left + 2:].rstrip())] + [(left, r[left:].rstrip()) for r in rows[first + 1:end]]
     while given and not given[-1][1]:
         given.pop()

@@ -39,7 +39,7 @@ def command(given, known):
         raise ValueError("a command with more to it: %s" % ", ".join(sorted(set(given) - {"command", *known})))
     if len(given["command"]) > 2000:
         raise ValueError("a command too long to show")
-    if any(c not in "\n " and unicodedata.category(c)[0] in "CZ" for c in given["command"]):
+    if any(c not in "\n " and unicodedata.category(c)[0] in "CMZ" for c in given["command"]):
         raise ValueError("a command with characters that do not show as they are")
     return words(given["command"])
 

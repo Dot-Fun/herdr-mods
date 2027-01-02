@@ -1,7 +1,8 @@
 """Codex. Its hooks can see a question but not answer it, so the answer is typed into the terminal.
 It keeps working while a question is open, so Herdr does not call it blocked."""
 import json, re
-from ask import Answered, option, question, words
+import ask as base
+from ask import Answered, command, flat, option, question
 
 # A matcher of plain letters is an exact name to Codex, and the tool may have a suffix.
 HOOKS = ("~/.codex/hooks.json", {
@@ -27,7 +28,15 @@ def read(payload):
             question(q["title"], [option(o) for o in q["options"]], other=True) for q in payload["tool_input"]["questions"]]}
     if payload["tool_name"] != "Bash":  # the other approval prompts have other keys
         return None
-    return {"by": "keys", "questions": [question("Allow this command?", [option(ALLOW), option(DENY)], code=words(payload["tool_input"]["command"]))]}
+    given = payload["tool_input"]
+    code = command(given, ("description", "sandbox_permissions"))
+    text = "Allow this command outside the sandbox?" if given.get("sandbox_permissions") else "Allow this command?"
+    return {"by": "keys", "questions": [question(text, [option(ALLOW), option(DENY)], code=code)]}
+
+
+def shown(q, seen):
+    # The whole command, from its $ to the first choice: another one may start the same.
+    return "$%s›1.Yes" % flat(q["code"]) in seen if "code" in q else base.shown(q, seen)
 
 
 def keys(ask, screen):

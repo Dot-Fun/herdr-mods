@@ -14,7 +14,7 @@ import importlib, io, json, os, shutil, subprocess, sys, tarfile, time, uuid
 sys.dont_write_bytecode = True
 ME = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, ME)
-from ask import Answered
+from ask import Answered, flat
 
 HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, ".local/share/agent-bell")
@@ -64,7 +64,9 @@ def hook(name):
         try:
             ask = a.read(payload)
         except Exception as e:  # a shape this version does not know: the terminal handles it
-            log("%s: %r in %s" % (name, e, json.dumps(payload)[:600]))
+            # Names only: the values can hold secrets.
+            given = payload.get("tool_input") if isinstance(payload, dict) else None
+            log("%s: %r in %s %s" % (name, e, payload.get("tool_name", "") if given else "", sorted(given or payload)))
             ask = None
         if isinstance(ask, Answered):
             return ask and hc("label", terminal, *["bell.done.%d=%s" % (n, call) for call, n in ask])
@@ -128,15 +130,11 @@ def log(text):
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     # shortcut: keeps one file of 200 kB and starts over, upgrade if an older error is ever needed
     mode = "w" if os.path.exists(LOG) and os.path.getsize(LOG) > 200000 else "a"
-    with open(LOG, mode) as f:
+    with open(LOG, mode, opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
         f.write("%s %s\n" % (time.strftime("%F %T"), text))
 
 
 # --- from the bell
-
-def flat(text):
-    return "".join(text.split())
-
 
 def answer(terminal, given):
     """Gives the answers to the question with that id, or fails without touching the terminal."""
@@ -161,19 +159,18 @@ def answer(terminal, given):
     for n, steps in enumerate(plan):
         if n in done:
             continue
-        on_screen(screen, ask["questions"][n])
+        on_screen(a, screen, ask["questions"][n])
+        if load(get(terminal)["labels"].get("bell.ask")).get("id") != ask["id"]:
+            raise RuntimeError("the agent moved on")
         for step in steps:
             hc("keys", terminal, *step) if isinstance(step, list) else hc("send", "--force", terminal, "--", step)
             time.sleep(0.4)
 
 
-def on_screen(screen, q):
+def on_screen(a, screen, q):
     """A key goes only to the question it is for. Wrapped lines and borders differ, so compare without spaces."""
-    want = flat(q.get("code") or q["text"])[:40]
-    first = flat(q["options"][0]["label"])[:30]
     for _ in range(12):
-        seen = flat(screen())
-        if want in seen and (q.get("code") or "1." + first in seen or "1.[]" + first in seen):
+        if a.shown(q, flat(screen())):
             return
         time.sleep(0.25)
     raise RuntimeError("its question is not on its screen")

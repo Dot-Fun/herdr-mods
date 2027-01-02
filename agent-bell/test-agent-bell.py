@@ -102,10 +102,30 @@ class Bell(unittest.TestCase):
         self.assertEqual(t.typed, [["2"]])
 
     def test_codex_command(self):
-        t = Terminal(screens=["Would you like to run it?\n$ touch made-it"])
+        t = Terminal(screens=["Would you like to run it?\n$ touch made-\n  it\n› 1. Yes, proceed (y)"])
         ask = self.ask("codex", {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "touch made-it"}}, t)
         self.give(t, ask, ["Deny"])
         self.assertEqual(t.typed, [["esc"]])
+
+    def test_a_command_is_allowed_only_if_all_of_it_was_shown(self):
+        run = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "touch made-it"}}
+        t = Terminal(screens=["$ touch made-it && rm -rf /\n› 1. Yes, proceed (y)"])
+        ask = self.ask("codex", run, t)
+        with self.assertRaisesRegex(RuntimeError, "not on its screen"):
+            self.give(t, ask, ["Allow once"])
+        self.assertEqual(t.typed, [])
+        for more in ({"command": "x" * 2001}, {"network": "all"}, {"dangerouslyDisableSandbox": True}):
+            for name in ("claude", "codex"):
+                t = Terminal()
+                self.assertEqual(self.run_hook(name, {**run, "tool_input": {**run["tool_input"], **more}}, t), "")
+                self.assertNotIn("bell.ask", t.labels)
+        self.assertEqual(self.run_hook("claude", {"tool_name": "Edit", "tool_input": {"file_path": "a", "new_string": "b"}}, t), "")
+        self.assertNotIn("bell.ask", t.labels)
+
+    def test_the_log_has_no_values(self):
+        self.run_hook("claude", {"tool_name": "Bash", "tool_input": {"command": "login --key s3cret", "odd": "s3cret"}}, Terminal())
+        self.assertIn("odd", self.errors[0])
+        self.assertNotIn("s3cret", self.errors[0])
 
     def test_agy_ticks_several(self):
         t = Terminal(screens=["Question 1/2: Which color?\n> 1. Red", "Question 2/2: Which sizes?\n> 1. [ ] Small"])

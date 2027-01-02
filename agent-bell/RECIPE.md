@@ -42,5 +42,5 @@ Seen messages are under `Earlier`, in `muted`. An empty list shows a sleeping Sn
   - Claude Code: a `PermissionRequest` hook runs beside the prompt. It waits for `bell.answer` and returns it. It follows `hc events`, so it does not poll, and it ends when the prompt is gone.
   - Codex: a `PreToolUse` hook on `^request_user_input.*` and a `PermissionRequest` hook write down the question. The answer is typed: shift+left opens the questions, then the number of the option. A command takes `y` or esc. `UserPromptSubmit` brings each answer given in the terminal.
   - Antigravity: a `PreToolUse` hook on `ask_question` writes down the question. The answer is typed.
-- **Never a guess.** A payload that an adapter does not know gives no choices, only the terminal. Before a key is pressed, the ask must still have the same id, and its question and first option must be on the screen.
+- **Never a guess.** A payload that an adapter does not know gives no choices, only the terminal. Before a key is pressed, the ask must still have the same id, and its question and first option must be on the screen. A command must be there whole, and a command with settings that the list does not show has no choices.
 - Tests: `python3 agent-bell/test-agent-bell.py` and `node agent-bell/test-requests.mjs`. With real agents: `agent-bell check`.

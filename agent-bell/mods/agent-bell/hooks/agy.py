@@ -1,5 +1,5 @@
 """Antigravity. Its hooks can see a question but not answer it, so the answer is typed into the terminal."""
-from ask import option, question
+from ask import option, question, shown
 
 HOOKS = ("~/.gemini/config/hooks.json", {"PreToolUse": [{"matcher": "^ask_question$", "hooks": [{"type": "command", "timeout": 10}]}]})
 START = ["agy"]

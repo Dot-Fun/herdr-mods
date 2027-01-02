@@ -12,8 +12,8 @@ A `ctrl-b` prefix, as in tmux. `ctrl-b` opens a small popup at the top of the wi
 ## How it behaves
 
 - **Opening**: `keys.json` binds `ctrl-b` to `mod.open:prefix` in `global`. The popup saves `focused()` (pane, tab, space, terminal) before it takes the keyboard. It focuses itself at once and again after 300ms.
-- **A key**: a lone modifier (`shift`, `control`, `alt`, `meta`, `cmd`, `platform`) is ignored. Any other key closes the popup first. The one exception is `!` when it can move the pane: the popup stays open until the move ends.
-- **`ctrl-b` again**: runs `hc keys <terminal> ctrl+b` on the saved terminal.
+- **A key**: a lone modifier (`shift`, `control`, `alt`, `meta`, `cmd`, `platform`) is ignored. Any other key closes the popup first, except `ctrl-b` and `!` when it can move the pane: both stay open until their `hc` call finishes.
+- **`ctrl-b` again**: `mod:prefix` binds `ctrl-b` to `prefix.send` so the second `ctrl-b` is delivered to `nextCommand()` instead of re-triggering `global`'s `mod.open:prefix` toggle (with `on_key_down` as a fallback). It awaits `hc keys <terminal> ctrl+b` on the saved terminal (`shown ?? terminal`), then closes the popup.
 - **Other chords**: any other key with `control`, `alt` or `platform` does nothing.
 - **Command keys** (from the `KEYS` table):
 
@@ -45,9 +45,9 @@ A `ctrl-b` prefix, as in tmux. `ctrl-b` opens a small popup at the top of the wi
 
 - **`mods/prefix`**: `mod.json` `{ "place": "none", "title": "Prefix", "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 110, "frame": "none" } }`. A focus handle with `track_focus` and `on_key_down`.
 - **`mods/send-to-space`**: `mod.json` `{ "place": "none", "title": "Send to space", "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 320, "height": 0.5 } }`.
-- **`keys.json`**: `{ "global": { "ctrl-b": "mod.open:prefix" } }`.
+- **`keys.json`**: `{ "global": { "ctrl-b": "mod.open:prefix" }, "mod:prefix": { "ctrl-b": "prefix.send" } }`.
 - **`bin/herdr-window`**: zsh script, uses `perl`, `rsync` and `open`.
-- **herdr functions**: `run`, `focused`, `props`, `closeOverlay`, `theme`, `hc`, `panes`, `spaces`, `shared`, `setShared`, `exec`, `home`.
+- **herdr functions**: `run`, `focused`, `props`, `closeOverlay`, `theme`, `hc`, `panes`, `spaces`, `shared`, `setShared`, `exec`, `home`, `nextCommand`.
 - **Programs**: `hc keys`, `hc label`, `herdr-window`.
 - **Shipped mods used**: `picker`. `t` opens `herdr-tui` from the tui-bridge entry.
 - No art.
@@ -55,7 +55,7 @@ A `ctrl-b` prefix, as in tmux. `ctrl-b` opens a small popup at the top of the wi
 ## Watch out
 
 - Save `focused()` in `init()`. Once the popup has the keyboard, `focused()` no longer gives the pane.
-- Close the popup before running the command, except for `!`. A closed popup can stop its own task, so `!` closes only after the label lands.
+- Close the popup before running the command, except for `!` and `ctrl-b`. A closed popup can stop its own task, so both close only after `hc` finishes.
 - Relabeling a terminal that still has a pane does nothing. Park it, then wait for its pane to go.
 - Labels use the machine's own ids: the last part after `/` of the space id.
 - `ctrl-b` in `global` takes the key from every terminal. Programs get it only through `ctrl-b ctrl-b`.

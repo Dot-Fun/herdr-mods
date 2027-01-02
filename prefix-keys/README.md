@@ -2,15 +2,15 @@
 
 A tmux-style `ctrl-b` prefix for the [Herdr](https://herdr.dev) desktop app. Press `ctrl-b`, then one key. The key splits, moves, zooms or closes panes, switches tabs, sends a pane to another space, or opens a second window.
 
-![Prefix Keys: the prefix popup open over a split tab](preview.png)
+![Prefix Keys: the list that ctrl-b m opens, with the spaces a pane can move to](preview.png)
 
-The preview shows the small `prefix…` popup at the top of the window. It waits for the next key.
+The picture shows `ctrl-b m`: pick a space, press Enter, and the pane that had focus moves there. After `ctrl-b` alone, a small `prefix…` popup at the top of the window waits for the next key.
 
 The entry has:
 
 - `mods/prefix`: the popup that reads the key after `ctrl-b`.
 - `mods/send-to-space`: the list that `ctrl-b m` opens.
-- `keys.json`: the binding `"ctrl-b": "mod.open:prefix"` in the `global` section, and two optional close keys for macOS (see Close keys).
+- `keys.json`: `"ctrl-b": "mod.open:prefix"` in `global`, `"ctrl-b": "prefix.send"` in `mod:prefix` (so pressing `ctrl-b` twice sends `ctrl-b` to the terminal), and two optional close keys for macOS (see Close keys).
 - `bin/herdr-window`: the script that `ctrl-b w` runs.
 
 **Before you add it:** `prefix` runs `hc` (herdr-core) to press `ctrl-b` in a terminal and to set terminal labels. It runs `~/.local/bin/herdr-window` for `ctrl-b w`. `send-to-space` runs `hc` to set terminal labels. Neither mod uses the network. `herdr-window` reads and copies files from `~/.config/herdr-app` into a new app home.
@@ -27,7 +27,7 @@ To add it by hand:
 
 1. Clone the repository: `git clone https://github.com/Dot-Fun/herdr-mods.git`.
 2. Copy the mods: `cp -R herdr-mods/prefix-keys/mods/* ~/.config/herdr-app/mods/`.
-3. Open `~/.config/herdr-app/keys.json` and add `"ctrl-b": "mod.open:prefix"` to its `global` section. Do not replace the whole file with this entry's `keys.json`. A keys file holds every key you have.
+3. Open `~/.config/herdr-app/keys.json`, add `"ctrl-b": "mod.open:prefix"` to its `global` section, and add `"mod:prefix": { "ctrl-b": "prefix.send" }` so a second `ctrl-b` reaches the terminal instead of toggling the popup closed. Do not replace the whole file with this entry's `keys.json`. A keys file holds every key you have.
 4. For `ctrl-b w`, copy the script: `cp herdr-mods/prefix-keys/bin/herdr-window ~/.local/bin/` and make sure it can run: `chmod +x ~/.local/bin/herdr-window`.
 5. Check each mod: `herdr-app check ~/.config/herdr-app/mods/prefix` and `herdr-app check ~/.config/herdr-app/mods/send-to-space`.
 

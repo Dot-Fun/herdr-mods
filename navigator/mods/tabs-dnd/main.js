@@ -1,6 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings, focused, nextCommand } from "herdr";
+import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, focused, nextCommand, hc, checking } from "herdr";
+import { Trail } from "./nav.js";
+import { first, front, show } from "./windows.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -32,7 +34,20 @@ export default class Tabs extends View {
     this.pressed = null;
     this.over = null;
     // tab-drop hands a drag back when the pointer returns over the bar.
-    cx.spawn(async (cx) => { for (;;) if (await nextCommand() === "resume") { this.pressed = this.dragged; cx.notify(); } });
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "resume") { this.pressed = this.dragged; cx.notify(); }
+        else if (command === "back") this.go(-1);
+        else if (command === "forward") this.go(1);
+        // Cmd+W and Cmd+M: the front floating window, else what Herdr has on these keys.
+        else if (command === "close") { const w = front(); w ? closeOverlay(w.overlay) : run("pane.close"); }
+        else if (command === "minimize") { const w = front(); w ? show({ ...w, old: w.overlay, small: true }) : run("window.minimize"); }
+      }
+    });
+    this.trail = new Trail();
+    this.floating = null; // the terminal with the keyboard outside the panes
+    if (!checking()) { setShared("agent-window.open", {}); setShared("agent-window.want", null); } // no window outlives the app or this layout
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
@@ -99,19 +114,35 @@ export default class Tabs extends View {
     const mine = panes().filter(p => p.tab === tab.id);
     const lead = mine.find(p => p.focused) ?? mine[0];
     const target = focused()?.pane;
-    // The shown tab dropped on itself does nothing: tab-drop then only ends the drag.
+    // The shown tab dropped on itself does nothing on the pane area, though it can still move to another space.
     const move = !tab.active && target && lead?.terminal;
     openOverlay({ mod: "tab-drop", kind: "popup", frame: "none", at: { x: 0, y: 0 }, width: 1, height: 1,
-      props: { bar: "tabs-dnd", terminal: move ? lead.terminal : null, target: move ? target : null } });
+      props: { bar: "tabs-dnd", terminal: move ? lead.terminal : null, target: move ? target : null, movers: mine.map(p => p.terminal).filter(Boolean), tabName: tab.named ? tab.name : null } });
   }
 
   // tab-drop's drop, one step per change: it parks the terminal; once parked, keep
-  // it beside the focused pane (right or down); once kept, swap it for left or up.
+  // it beside the focused pane (right or down); once kept, swap it for left or up;
+  // or on a space drop, relabel parked terminals so the target space adopts them as one tab.
   step() {
     const m = shared("tab-drop.move");
-    if (!m) return;
+    if (!m || checking()) return;
     const pane = panes().find(p => p.terminal === m.terminal);
     if (Date.now() > m.until) setShared("tab-drop.move", null);
+    else if (m.space) {
+      if (!m.labeled) {
+        // A drop on a space: once every pane is parked, new labels adopt the terminals there as one tab.
+        if (m.terminals.some(x => panes().some(p => p.terminal === x))) return;
+        const spaceId = m.space.split("/").pop();
+        for (const x of m.terminals) hc(["label", x, `herdr.space=${spaceId}`, `herdr.tab=${m.tab}`]).catch(() => {});
+        setShared("tab-drop.move", m.name ? { ...m, labeled: true } : null);
+      } else {
+        const prefix = m.space.includes("/") ? m.space.slice(0, m.space.lastIndexOf("/") + 1) : "";
+        const adopted = spaces().find(s => s.id === m.space)?.tabs.find(t => t.id === `${prefix}${m.tab}`);
+        if (!adopted) return;
+        run("tab.rename", { id: adopted.id, name: m.name });
+        setShared("tab-drop.move", null);
+      }
+    }
     else if (!m.kept && !pane) {
       run("terminal.keep", { terminal: m.terminal, place: m.place });
       setShared("tab-drop.move", { ...m, kept: true });
@@ -121,10 +152,60 @@ export default class Tabs extends View {
     }
   }
 
-  render() {
+  // Can a step still be shown? Not a closed pane, nor one on a machine that machine-switch has off
+  // (its sidebar would send you back). Remote pane ids start with the machine's name.
+  canShow(pane, ps) {
+    if (!ps.some(p => p.pane === pane)) return false;
+    const cut = pane.lastIndexOf("/");
+    return cut < 0 || !(shared("machines.hidden") ?? []).includes(pane.slice(0, cut));
+  }
+
+  go(dir) {
+    const ps = panes(), now = Date.now();
+    this.trail.see(ps.find(p => p.focused)?.pane, now); // the bar may not have drawn since the last move
+    const pane = this.trail.go(dir, p => this.canShow(p, ps), now);
+    if (pane) run("pane.focus", { pane });
+  }
+
+  // A Cmd-click on a terminal address, or a click on a helper in the agents list, opens Herdr's peek:
+  // a dialog that covers the tab. It takes the keyboard, so a terminal has the focus and no pane does.
+  // Herdr draws the peek before a mod can see it. So open the floating window right over it. That window
+  // closes the peek once it is drawn: nothing blinks or moves, and the terminal is resized once.
+  // focused() also changes on every text selection, so render reads it only when no pane has the focus.
+  watchPeek(pane, cx) {
+    const f = pane ? null : focused();
+    const terminal = f && !f.pane ? f.terminal : null;
+    if (terminal === this.floating) return;
+    this.floating = terminal;
+    // A layout can show a terminal in a block of its own: a click in it is no peek.
+    if (!terminal || checking() || JSON.stringify(layout()).includes(`"terminal":${JSON.stringify(terminal)}`)) return;
+    const was = shared("agent-window.open")?.[terminal];
+    if (!was) return show({ terminal, frame: first(terminal), peek: true });
+    // Its window is open: a click in that window, or a second peek. Close the dialog. If the focus then
+    // moves, it was a peek: open the window again, in front of the others.
+    cx.spawn(async (cx) => {
+      run("overlay.close");
+      for (let i = 0; i < 5; i++) {
+        await cx.sleep(i && 4);
+        if (focused()?.terminal !== terminal || focused().pane) return show({ terminal, frame: was.frame, old: was.overlay, back: was.back, peek: true });
+      }
+    });
+  }
+
+  render(cx) {
     this.step();
+    // agent-window asks for a window at another size: resized, zoomed, minimized or opened again.
+    const want = shared("agent-window.want");
+    if (want && !checking()) { setShared("agent-window.want", null); show(want); }
+    const ps = panes();
+    const here = ps.find(p => p.focused)?.pane ?? null;
+    this.watchPeek(here, cx);
+    this.trail.see(here, Date.now());
     const t = theme();
-    const space = spaces().find(p => p.active);
+    const w = window();
+    const winActive = Boolean(w?.active);
+    const all = spaces();
+    const space = all.find(p => p.active);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
@@ -133,11 +214,28 @@ export default class Tabs extends View {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
+    const leadByTab = new Map();
+    for (const p of ps) {
+      const cur = leadByTab.get(p.tab);
+      if (!cur || (!cur.program?.agent && p.program?.agent)) leadByTab.set(p.tab, p);
+    }
     const stop = (_e, cx) => { this.down = true; cx.stop_propagation(); };
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
+    // Back and forward name the place they go to.
+    const arrow = (id, dir, icon) => {
+      const step = this.trail.find(dir, p => this.canShow(p, ps));
+      const tab = step < 0 ? null : ps.find(p => p.pane === this.trail.steps[step]).tab;
+      const to = tab && all.find(s => s.tabs.some(c => c.id === tab));
+      const c = to?.tabs.find(c => c.id === tab);
+      return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(6).text_color(c ? t.muted : t.dim)
+        .opacity(c ? 1 : 0.35).transition("opacity", 140).on_mouse_down("left", stop)
+        .when(Boolean(c), el => el.tooltip(`${id === "back" ? "Back" : "Forward"} to ${to.name} / ${label(c, leadByTab.get(c.id))}`)
+          .hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected)).on_click(() => this.go(dir)))
+        .child(svg(`mods/workspace-chrome/chevron-${icon}.svg`).size(16));
+    };
     const item = (c, i) => {
-      const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
+      const lead = leadByTab.get(c.id);
       const program = lead?.program;
       const name = label(c, lead);
       const fromIndex = this.pressed === null ? -1 : this.pressed;
@@ -161,11 +259,13 @@ export default class Tabs extends View {
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
-        .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+        .when(c.status === "working", el => el.child(winActive
+          ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)
+          : div().size(6).rounded(3).bg(t.working)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
-    const root = layout(), sidebar = find(root, "sidebar"), w = window();
+    const root = layout(), sidebar = find(root, "sidebar");
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
@@ -199,6 +299,7 @@ export default class Tabs extends View {
       })
       .on_hover((hovered, cx) => { if (!hovered && this.pressed !== null) this.drag(space, cx); if (!hovered) this.down = false; })
       .on_scroll_wheel(e => this.wheel(e))
+      .child(arrow("back", -1, "left")).child(arrow("forward", 1, "right"))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))

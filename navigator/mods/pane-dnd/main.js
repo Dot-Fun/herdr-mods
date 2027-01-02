@@ -6,7 +6,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layout, openOverlay } from "herdr";
+import { panes, spaces, props, run, theme, home, layout, openOverlay, window } from "herdr";
 
 // Match the first visible tab frame, including the active child of a stack.
 function paneFrame(node) {
@@ -29,23 +29,34 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+let HOME = null;
 function folder(cwd) {
   if (!cwd) return "";
-  const h = home();
-  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+  HOME ??= home();
+  return cwd === HOME ? "~" : cwd.startsWith(HOME + "/") ? "~" + cwd.slice(HOME.length) : cwd;
 }
 
 export default class Pane extends View {
-  // Pressed on the header and dragged off it: tab-drop covers the window, and a release
-  // on the tab bar makes this pane its own tab. A pane alone in its tab stays.
+  // Pressed on the header and dragged off it: tab-drop covers the window.
+  // A multi-pane tab's header can drop on the tab bar (new tab) or on another space;
+  // a lone pane's header can drop on another space on the same machine.
   drag(p) {
     this.pressed = false;
-    if (!p.terminal || panes().filter(q => q.tab === p.tab).length < 2) return;
+    if (!p.terminal) return;
+    const multi = panes().filter(q => q.tab === p.tab).length >= 2;
+    const all = spaces();
+    const from = all.find(s => s.tabs.some(t => t.id === p.tab));
+    const hasOtherSpace = Boolean(from && all.some(s => (s.machine ?? null) === (from.machine ?? null) && s.id !== from.id));
+    if (!multi && !hasOtherSpace) return;
+    const tab = !multi ? from?.tabs.find(t => t.id === p.tab) : null;
     openOverlay({ mod: "tab-drop", kind: "popup", frame: "none", at: { x: 0, y: 0 }, width: 1, height: 1,
-      props: { bar: "tabs-dnd", terminal: p.terminal, out: true } });
+      props: { bar: "tabs-dnd", terminal: multi ? p.terminal : null, out: true, movers: [p.terminal], tabName: tab?.named ? tab.name : null } });
   }
 
-  init() { this.hovered = false; }
+  init() {
+    this.hovered = false;
+    this.bottom = paneFrame(layout())?.header?.position === "bottom";
+  }
 
   me() {
     return panes().find((p) => p.pane === props()?.pane);
@@ -73,7 +84,8 @@ export default class Pane extends View {
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
-    const bottom = paneFrame(layout())?.header?.position === "bottom";
+    const bottom = this.bottom;
+    const winActive = Boolean(window()?.active);
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -92,7 +104,9 @@ export default class Pane extends View {
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(t.foreground).child(name))
       .child(div().flex_1().truncate().text_color(t.dim).child(folder(p.cwd)))
-      .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+      .when(st === "working", el => el.child(winActive
+        ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)
+        : div().size(7).flex_none().rounded(4).bg(t.working)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(this.hovered, el => el

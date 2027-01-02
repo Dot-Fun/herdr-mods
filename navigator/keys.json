@@ -1,0 +1,8 @@
+{
+  "global": {
+    "cmd-ctrl-left": "tabs-dnd.back",
+    "cmd-ctrl-right": "tabs-dnd.forward",
+    "cmd-w": "tabs-dnd.close",
+    "cmd-m": "tabs-dnd.minimize"
+  }
+}

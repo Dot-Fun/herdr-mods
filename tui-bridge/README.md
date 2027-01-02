@@ -2,9 +2,9 @@
 
 See and prompt the agents that still run in the herdr terminal app (the TUI), from inside the [Herdr](https://herdr.dev) desktop app. The bridge lists the agents on this computer and on every machine saved in `herdr machine list`. Pick one to read its screen. Type a prompt and press Enter to send it.
 
-![TUI Bridge: two agents on this computer, one idle and one working](preview.png)
+![TUI Bridge: three agents on two machines, the screen of the selected one, and a prompt for it](preview.png)
 
-The preview shows demo agents on a test herdr server.
+The agents in the picture are made up. The first one is selected, so its screen is on the right, with a prompt ready to send under it.
 
 The entry is one mod, `mods/herdr-tui`. It opens as a dialog, 90% of the window wide and 85% high.
 

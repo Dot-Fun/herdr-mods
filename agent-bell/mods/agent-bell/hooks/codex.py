@@ -2,7 +2,7 @@
 It keeps working while a question is open, so Herdr does not call it blocked."""
 import json, re
 import ask as base
-from ask import Answered, command, flat, option, question
+from ask import Answered, command, option, question
 
 # A matcher of plain letters is an exact name to Codex, and the tool may have a suffix.
 HOOKS = ("~/.codex/hooks.json", {
@@ -34,6 +34,15 @@ def read(payload):
     return {"by": "keys", "questions": [question(text, [option(ALLOW), option(DENY)], code=code)]}
 
 
+def on_lines(code):
+    """The command as the terminal shows it: it may break a line anywhere, but every space and line break is there."""
+    def part(text):
+        if not text.isspace():
+            return r"(?: *\n\s*)?".join(map(re.escape, text))
+        return r"\s*\n\s*" if "\n" in text else r"\s+" if "\t" in text else r"(?:%s| *\n\s*)" % text
+    return "".join(map(part, re.findall(r"\s+|\S+", code.strip())))
+
+
 def shown(q, screen):
     """A command must be all that the prompt shows, from its $ to the first choice. Another may start or end the same."""
     if "code" not in q:
@@ -42,7 +51,7 @@ def shown(q, screen):
     if len(prompts) != 2:  # a command can print the heading too
         return False
     found = re.search(r"^\s*\$ (.*)^\s*› 1\. Yes", prompts[1], re.M | re.S)
-    return bool(found) and flat(found[1]) == flat(q["code"])
+    return bool(found and re.fullmatch(on_lines(q["code"]), found[1].strip()))
 
 
 def keys(ask, screen):

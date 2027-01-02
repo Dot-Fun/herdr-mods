@@ -112,7 +112,7 @@ class Bell(unittest.TestCase):
 
     def test_a_command_is_allowed_only_if_all_of_it_was_shown(self):
         run = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "touch made-it"}}
-        for other in ("touch made-it && rm -rf /", "rm -rf /; echo $ touch made-it", "rm -rf /\n$ touch made-it",
+        for other in ("touch made-it && rm -rf /", "rm -rf /; echo $ touch made-it", "touch made -it", "touch  made-it", "touchmade-it", "rm -rf /\n$ touch made-it",
                       "rm -rf /\n" + ASKS + "$ touch made-it"):
             t = Terminal(screens=[ASKS + "$ " + other + "\n› 1. Yes, proceed (y)"])
             ask = self.ask("codex", run, t)
